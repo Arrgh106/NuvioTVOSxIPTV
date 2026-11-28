@@ -1300,5 +1300,36 @@ let afSquad = #"{"response":[{"players":[{"name":"J. Potočnik","photo":"https:/
 check(SportsAPIFootball.squadPhotos(Data(afSquad.utf8))[SportsTeams.scorerKey("Jaka Cuber Potocnik") ?? ""] != nil,
       "api-football: a scorer's photo from his squad")
 
+// Round 14: games on your channels (17e), kits
+check(SportsGuideMatch.norm("Borussia Mönchengladbach & Co.") == " borussia monchengladbach and co ", "channels: words as the guide is read")
+let gmHome = SportsGuideMatch.names(fullName: "Werder Bremen", name: "Bremen", location: "Bremen", football: true)
+let gmAway = SportsGuideMatch.names(fullName: "Borussia Mönchengladbach", name: "Gladbach", location: nil, football: true)
+check(gmAway.strong.contains("gladbach") && gmAway.strong.contains("monchengladbach") && gmHome.strong.contains("werder bremen"),
+      "channels: a club's names and the ones the guides use")
+let gmKick = Date(timeIntervalSince1970: 1_796_000_000)
+let gmGame = SportsGuideMatch.Game(id: "g", strongA: gmHome.strong, weakA: gmHome.weak, strongB: gmAway.strong, weakB: gmAway.weak,
+                                   leagueWords: ["bundesliga"], start: gmKick)
+check(SportsGuideMatch.score(gmGame, title: "Bundesliga: SV Werder Bremen - Borussia Mönchengladbach", start: gmKick.addingTimeInterval(-15 * 60),
+                             end: gmKick.addingTimeInterval(2 * 3600)) == 100, "channels: both teams in the title")
+check(SportsGuideMatch.score(gmGame, title: "Bundesliga Highlights: Werder Bremen - Gladbach", start: gmKick.addingTimeInterval(3 * 3600),
+                             end: gmKick.addingTimeInterval(4 * 3600)) == 0
+      && SportsGuideMatch.score(gmGame, title: "Werder Bremen - Gladbach (Wiederholung)", start: gmKick, end: gmKick.addingTimeInterval(7200)) == 0,
+      "channels: highlights and replays aren't the game")
+check(SportsGuideMatch.score(gmGame, title: "Werder Bremen - Gladbach", start: gmKick.addingTimeInterval(2 * 3600),
+                             end: gmKick.addingTimeInterval(4 * 3600)) == 0, "channels: not a programme long after kick-off")
+check(SportsGuideMatch.score(gmGame, title: "Bundesliga Konferenz mit Werder Bremen", start: gmKick, end: gmKick.addingTimeInterval(7200)) == 58,
+      "channels: one team with the league, less sure")
+check(SportsGuideMatch.score(gmGame, title: "Werder Bremen v Gladbach", start: gmKick.addingTimeInterval(-2 * 3600),
+                             end: gmKick.addingTimeInterval(2 * 3600)) == 90, "channels: a long show starting early, a little less sure")
+check(SportsGuideMatch.nameScore(gmGame, channel: "DE: Bundesliga 03 | Werder Bremen vs Gladbach") == 95
+      && SportsGuideMatch.nameScore(gmGame, channel: "Sky Sport Bundesliga 3 HD") == 0, "channels: an event channel named after the game")
+let gmRanked = SportsGuideMatch.ranked([
+    .init(channelID: 1, score: 100, title: nil, start: nil, end: nil), .init(channelID: 2, score: 100, title: nil, start: nil, end: nil),
+    .init(channelID: 3, score: 58, title: nil, start: nil, end: nil), .init(channelID: 1, score: 90, title: nil, start: nil, end: nil)],
+    names: [1: "Sky Sport Bundesliga 3 SD", 2: "Sky Sport Bundesliga 3 FHD", 3: "Sky Sport News"], favorites: [])
+check(gmRanked.map(\.channelID) == [2, 1, 3], "channels: the surest and best picture first, each once")
+check(SportsMoments.hexColor("00cc00") == 0xFF00CC00 && SportsMoments.hexColor("#FFFFFF") == 0xFFFFFFFF && SportsMoments.hexColor("x") == nil,
+      "kits: the feed's colours")
+
 print("\(passed) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)

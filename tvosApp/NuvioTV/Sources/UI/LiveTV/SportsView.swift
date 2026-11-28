@@ -8,7 +8,11 @@ import SwiftUI
 struct SportsView: View {
     @ObservedObject private var store = SportsStore.shared
     @ObservedObject private var settings = SportsSettings.shared
+    /// Your channels showing the games (17e).
+    @ObservedObject private var matcher = SportsChannelMatcher.shared
     @State private var sport: Sport?
+    /// Only games on your channels (the chip "On My Channels").
+    @State private var onMyChannels = false
     /// My Teams, the day's games, or the tables (17d, as Android's chips).
     @State private var page: Page = .events
     @State private var liveOnly = false
@@ -46,7 +50,8 @@ struct SportsView: View {
     private var shown: [(league: League, events: [SportsEvent])] {
         allGames.compactMap { item in
             guard sport == nil || item.league.sport == sport else { return nil }
-            let events = liveOnly ? item.events.filter { $0.state == .live } : item.events
+            var events = liveOnly ? item.events.filter { $0.state == .live } : item.events
+            if onMyChannels { events = events.filter { !matcher.channels(for: $0).isEmpty } }
             return events.isEmpty ? nil : (item.league, events)
         }
     }
@@ -60,9 +65,6 @@ struct SportsView: View {
                 .padding(.top, 30)
                 .focusSection()
                 .disabled(movingLeague)
-            if movingSport != nil {
-                SportsMoveHint().padding(.horizontal, 70)
-            }
             Group {
             switch page {
             case .myTeams:
@@ -151,9 +153,17 @@ struct SportsView: View {
         .onAppear {
             settings.reload()
             store.setVisible(true)
+            matcher.refresh()
         }
         .onDisappear { store.setVisible(false) }
-        .onReceive(Timer.publish(every: 30, on: .main, in: .common).autoconnect()) { tick = $0 }
+        // A day with 3. Liga games: API-Football's list of the day asked
+        // ahead (one request, kept), so a game's page needs one only.
+        .task(id: store.dayOffset) {
+            let events = allGames.filter { SportsAPIFootball.leagueIDs[$0.league.id] != nil }.flatMap(\.events)
+            if !events.isEmpty { await SportsAPIFootballStore.shared.prepare(events) }
+        }
+        .onReceive(Timer.publish(every: 30, on: .main, in: .common).autoconnect()) { tick = $0; matcher.refresh() }
+        .onChange(of: store.boards.count) { _, _ in matcher.refresh() }
     }
 
     /// The chip on top of the page shown (Menu lands there).
@@ -193,6 +203,11 @@ struct SportsView: View {
                                selected: page == .events && liveOnly, focus: $chipFocus, focusID: "page.live") {
                         page = .events
                         liveOnly.toggle()
+                    }
+                    SportsChip(title: L10n.string("livetv_sports_on_my_channels", fallback: "On My Channels"), systemImage: "tv",
+                               selected: page == .events && onMyChannels, focus: $chipFocus, focusID: "page.channels") {
+                        page = .events
+                        onMyChannels.toggle()
                     }
                     SportsChip(title: "🏆 " + L10n.string("livetv_sports_tables", fallback: "Tables"), selected: page == .tables,
                                focus: $chipFocus, focusID: "page.tables") {
@@ -375,7 +390,8 @@ struct SportsView: View {
                 if let note = event.note {
                     Text(note).font(.system(size: 20)).foregroundColor(.white.opacity(0.7))
                 }
-                if settings.showsBroadcasts, !event.broadcasts.isEmpty {
+                SportsWatchLine(event: event)
+                if settings.showsBroadcasts, !event.broadcasts.isEmpty, matcher.channels(for: event).isEmpty {
                     Label(event.broadcasts.prefix(5).joined(separator: ", "), systemImage: "tv")
                         .font(.system(size: 20))
                         .foregroundColor(.white.opacity(0.7))
@@ -391,7 +407,7 @@ struct SportsView: View {
             .task(id: event.id) {
                 try? await Task.sleep(nanoseconds: 350_000_000)
                 guard !Task.isCancelled, event.espnId != nil || league.onOpenLiga else { return }
-                if let extras = await store.extras(for: event) {
+                if let extras = await store.extras(for: event, withAPI: false) {
                     if panelExtras.count > 40 { panelExtras.removeAll() }
                     panelExtras[event.id] = extras
                 }
@@ -493,8 +509,14 @@ struct SportsGameCard: View {
                         .font(.system(size: 18, weight: .semibold))
                         .lineLimit(1)
                     Spacer()
-                    // ESPN's channels are the US and Canada's.
-                    if SportsSettings.shared.showsBroadcasts, let tv = event.broadcasts.first {
+                    // Your channel (17e), else ESPN's (the US and Canada's).
+                    if let mine = SportsChannelMatcher.shared.channels(for: event).first,
+                       let channel = LiveTVStore.shared.channel(id: mine.channelID) {
+                        Label(channel.name, systemImage: "tv")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundColor(.white.opacity(0.85))
+                            .lineLimit(1)
+                    } else if SportsSettings.shared.showsBroadcasts, let tv = event.broadcasts.first {
                         Text(tv)
                             .font(.system(size: 15, weight: .semibold))
                             .foregroundColor(.white.opacity(0.7))
@@ -1224,29 +1246,28 @@ struct SportsMoveOverlay: View {
     var body: some View {
         let list = items()
         ZStack {
-            Color.black.opacity(0.82).ignoresSafeArea()
+            // The remote, read as swipes and ring clicks: a thumb sliding
+            // back a little as it lifts isn't a swipe the other way.
+            SportsRemoteInput(onMove: { direction in
+                guard direction != .down else { return }
+                onMove(direction)
+            }, onSelect: finish, onMenu: onDone)
+            .ignoresSafeArea()
+            Color.black.opacity(0.93).ignoresSafeArea().allowsHitTesting(false)
             VStack(spacing: 34) {
                 SportsMoveHint()
                 ScrollViewReader { proxy in
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 16) {
                             ForEach(list) { item in
-                                if item.id == movingID {
-                                    Button { finish() } label: { chip(item, moving: true) }
-                                        .buttonStyle(PosterCardButtonStyle())
-                                        .focusEffectDisabledIfAvailable()
-                                        .onMoveCommand(perform: onMove)
-                                        .onExitCommand(perform: onDone)
-                                        .id(item.id)
-                                } else {
-                                    chip(item, moving: false).id(item.id)
-                                }
+                                chip(item, moving: item.id == movingID).id(item.id)
                             }
                         }
                         .padding(.horizontal, 80)
                         .padding(.vertical, 30)
                     }
                     .scrollClipDisabledIfAvailable()
+                    .allowsHitTesting(false)
                     .onChange(of: list.map(\.id)) { _, _ in
                         withAnimation(.easeOut(duration: 0.18)) { proxy.scrollTo(movingID, anchor: .center) }
                     }
@@ -1282,5 +1303,97 @@ struct SportsMoveOverlay: View {
         .background(Capsule().fill(moving ? Color.white : Color.white.opacity(0.1)))
         .overlay(Capsule().strokeBorder(moving ? LiveTVTheme.accent : Color.white.opacity(0.14), lineWidth: moving ? 4 : 1))
         .scaleEffect(moving ? 1.12 : 1)
+    }
+}
+
+/// The remote for the move layer, read by UIKit: swipes (a real swipe, not
+/// the small slide back as the thumb lifts) and clicks on the ring's edges
+/// move; a click in the middle or Back ends it. A focusable view of its
+/// own, the only one on the layer.
+struct SportsRemoteInput: UIViewRepresentable {
+    let onMove: (MoveCommandDirection) -> Void
+    let onSelect: () -> Void
+    let onMenu: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> InputView {
+        let view = InputView()
+        let coordinator = context.coordinator
+        for direction in [UISwipeGestureRecognizer.Direction.left, .right, .up, .down] {
+            let swipe = UISwipeGestureRecognizer(target: coordinator, action: #selector(Coordinator.swiped(_:)))
+            swipe.direction = direction
+            view.addGestureRecognizer(swipe)
+        }
+        let presses: [(UIPress.PressType, Selector)] = [
+            (.leftArrow, #selector(Coordinator.left)), (.rightArrow, #selector(Coordinator.right)),
+            (.upArrow, #selector(Coordinator.up)), (.select, #selector(Coordinator.select)),
+            (.menu, #selector(Coordinator.menu)),
+        ]
+        for (type, action) in presses {
+            let tap = UITapGestureRecognizer(target: coordinator, action: action)
+            tap.allowedPressTypes = [NSNumber(value: type.rawValue)]
+            tap.allowedTouchTypes = []
+            view.addGestureRecognizer(tap)
+        }
+        return view
+    }
+
+    func updateUIView(_ uiView: InputView, context: Context) {
+        context.coordinator.parent = self
+    }
+
+    final class InputView: UIView {
+        override var canBecomeFocused: Bool { true }
+    }
+
+    final class Coordinator: NSObject {
+        var parent: SportsRemoteInput
+
+        init(_ parent: SportsRemoteInput) { self.parent = parent }
+
+        @objc func swiped(_ gesture: UISwipeGestureRecognizer) {
+            switch gesture.direction {
+            case .left: parent.onMove(.left)
+            case .right: parent.onMove(.right)
+            case .up: parent.onMove(.up)
+            default: parent.onMove(.down)
+            }
+        }
+
+        @objc func left() { parent.onMove(.left) }
+        @objc func right() { parent.onMove(.right) }
+        @objc func up() { parent.onMove(.up) }
+        @objc func select() { parent.onSelect() }
+        @objc func menu() { parent.onMenu() }
+    }
+}
+
+/// Where a game is on your channels (17e): the best one's logo and name,
+/// what its guide says, how many more.
+struct SportsWatchLine: View {
+    let event: SportsEvent
+    @ObservedObject private var matcher = SportsChannelMatcher.shared
+
+    var body: some View {
+        let hits = matcher.channels(for: event)
+        if let first = hits.first, let channel = LiveTVStore.shared.channel(id: first.channelID) {
+            HStack(spacing: 10) {
+                LiveTVLogo(url: channel.logoURL.flatMap(URL.init(string:)))
+                    .frame(width: 40, height: 40)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(channel.name).font(.system(size: 20, weight: .bold)).lineLimit(1)
+                    if let title = first.title {
+                        Text(title).font(.system(size: 15)).foregroundColor(.white.opacity(0.6)).lineLimit(1)
+                    }
+                }
+                if hits.count > 1 {
+                    Text("+\(hits.count - 1)")
+                        .font(.system(size: 16, weight: .heavy))
+                        .padding(.horizontal, 8).padding(.vertical, 2)
+                        .background(Capsule().fill(Color.white.opacity(0.15)))
+                }
+            }
+        }
     }
 }

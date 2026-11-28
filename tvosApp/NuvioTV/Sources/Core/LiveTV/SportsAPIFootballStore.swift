@@ -21,10 +21,15 @@ final class SportsAPIFootballStore: ObservableObject {
 
     private static let keychainService = "com.nuvio.livetv.apifootball"
     private static let remainingKey = "livetv.sports.apifootball.remaining"
-    private var lastRequest = Date.distantPast
-    private var busy = false
+    /// When the last requests went: no more than 9 in a minute (the free
+    /// plan allows 10).
+    private var sent: [Date] = []
+    /// Our game's API-Football game (found once, kept): "id|swapped".
+    private var fixtureIDs: [String: String]
+    private static let fixtureIDsKey = "livetv.sports.apifootball.fixtures"
 
     private init() {
+        fixtureIDs = UserDefaults.standard.dictionary(forKey: Self.fixtureIDsKey) as? [String: String] ?? [:]
         hasKey = !Self.readKey().isEmpty
         Self.dropOldFiles()
         let saved = UserDefaults.standard.dictionary(forKey: Self.remainingKey)
@@ -88,17 +93,9 @@ final class SportsAPIFootballStore: ObservableObject {
     /// stats, referee and venue; nil without a key, when it's not found or
     /// today's requests are (nearly) spent.
     func detail(for event: SportsEvent, league: League) async -> SportsAPIFootball.Detail? {
-        guard hasKey, let leagueID = SportsAPIFootball.leagueIDs[league.id],
-              let home = event.home, let away = event.away else { return nil }
-        let day = Self.day(event.start)
-        // One request a day for every competition (kept): its games only.
-        let dayOver = Date().timeIntervalSince(event.start) > 36 * 3600
-        guard let listURL = SportsAPIFootball.fixturesURL(day: day),
-              let list = await cached(listURL, maxAge: dayOver ? 30 * 86400 : 6 * 3600),
-              let found = SportsAPIFootball.match(home: home.team.fullName.isEmpty ? home.team.name : home.team.fullName,
-                                                  away: away.team.fullName.isEmpty ? away.team.name : away.team.fullName,
-                                                  kickoff: event.start, in: SportsAPIFootball.parseFixtures(list, league: leagueID)),
-              let url = SportsAPIFootball.fixtureURL(id: found.fixture.id) else { return nil }
+        guard hasKey, SportsAPIFootball.leagueIDs[league.id] != nil, let home = event.home, let away = event.away,
+              let found = await fixture(for: event),
+              let url = SportsAPIFootball.fixtureURL(id: found.id) else { return nil }
         let maxAge: TimeInterval
         switch event.state {
         case .post: maxAge = 30 * 86400
@@ -106,7 +103,65 @@ final class SportsAPIFootballStore: ObservableObject {
         default: maxAge = 3600
         }
         guard let data = await cached(url, maxAge: maxAge) else { return nil }
-        return SportsAPIFootball.parseDetail(data, swapped: found.swapped, ourHome: home, ourAway: away)
+        let swapped = found.swapped
+        return await Task.detached(priority: .userInitiated) {
+            SportsAPIFootball.parseDetail(data, swapped: swapped, ourHome: home, ourAway: away)
+        }.value
+    }
+
+    /// The day's games of the leagues API-Football covers, found ahead (one
+    /// request a day, kept); read off the main thread.
+    func prepare(_ events: [SportsEvent]) async {
+        guard hasKey else { return }
+        let missing = events.filter { fixtureIDs[$0.id] == nil && $0.home != nil && $0.away != nil }
+        for (day, games) in Dictionary(grouping: missing, by: { Self.day($0.start) }) {
+            guard let url = SportsAPIFootball.fixturesURL(day: day),
+                  let list = await cached(url, maxAge: Self.listAge(games.first?.start ?? Date())) else { continue }
+            await map(games, in: list)
+        }
+    }
+
+    /// Our game's API-Football id: found before, or in its day's list.
+    private func fixture(for event: SportsEvent) async -> (id: Int, swapped: Bool)? {
+        if let kept = fixtureIDs[event.id] { return Self.decode(kept) }
+        guard let url = SportsAPIFootball.fixturesURL(day: Self.day(event.start)),
+              let list = await cached(url, maxAge: Self.listAge(event.start)) else { return nil }
+        await map([event], in: list)
+        return fixtureIDs[event.id].flatMap(Self.decode)
+    }
+
+    private func map(_ events: [SportsEvent], in list: Data) async {
+        let wanted = events.compactMap { event -> (String, String, String, Date, Int)? in
+            guard let home = event.home?.team, let away = event.away?.team,
+                  let league = SportsAPIFootball.leagueIDs[event.leagueId] else { return nil }
+            return (event.id, home.fullName.isEmpty ? home.name : home.fullName,
+                    away.fullName.isEmpty ? away.name : away.fullName, event.start, league)
+        }
+        let found: [String: String] = await Task.detached(priority: .userInitiated) {
+            let all = SportsAPIFootball.parseFixtures(list)
+            var out: [String: String] = [:]
+            for (id, home, away, start, league) in wanted {
+                if let match = SportsAPIFootball.match(home: home, away: away, kickoff: start, in: all.filter { $0.leagueID == league }) {
+                    out[id] = "\(match.fixture.id)|\(match.swapped ? 1 : 0)"
+                }
+            }
+            return out
+        }.value
+        guard !found.isEmpty else { return }
+        fixtureIDs.merge(found) { _, new in new }
+        if fixtureIDs.count > 2000 { fixtureIDs = found }
+        UserDefaults.standard.set(fixtureIDs, forKey: Self.fixtureIDsKey)
+    }
+
+    private static func decode(_ text: String) -> (id: Int, swapped: Bool)? {
+        let parts = text.split(separator: "|")
+        guard parts.count == 2, let id = Int(parts[0]) else { return nil }
+        return (id, parts[1] == "1")
+    }
+
+    /// A day's list: kept for good once the day is over.
+    private static func listAge(_ start: Date) -> TimeInterval {
+        Date().timeIntervalSince(start) > 36 * 3600 ? 30 * 86400 : 6 * 3600
     }
 
     /// A club's players' photos (by surname and initial): the club found
@@ -139,19 +194,21 @@ final class SportsAPIFootballStore: ObservableObject {
         return SportsAPIFootball.error(data) == nil ? data : nil
     }
 
-    /// One request at a time, 7 s apart (10 a minute at most), none when
-    /// three or fewer are left today.
+    /// At once, unless 9 went in the last minute (the free plan allows 10);
+    /// none when three or fewer are left today.
     private func send(_ url: URL, counts: Bool) async -> Data? {
         if counts, let remaining, remaining <= 3 {
             status = L10n.string("livetv_sports_apifootball_spent", fallback: "Today's requests are used up")
             return nil
         }
-        while busy { try? await Task.sleep(nanoseconds: 300_000_000) }
-        busy = true
-        defer { busy = false }
-        let wait = 7 - Date().timeIntervalSince(lastRequest)
-        if counts, wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
-        lastRequest = Date()
+        if counts {
+            while true {
+                sent.removeAll { Date().timeIntervalSince($0) > 60 }
+                guard sent.count >= 9, let oldest = sent.first else { break }
+                try? await Task.sleep(nanoseconds: UInt64(max(0.2, 60.5 - Date().timeIntervalSince(oldest)) * 1_000_000_000))
+            }
+            sent.append(Date())
+        }
         let key = Self.readKey()
         guard !key.isEmpty else { return nil }
         var request = URLRequest(url: url, timeoutInterval: 20)

@@ -1,0 +1,127 @@
+import Foundation
+
+/// Fork (Live TV step 17e): the games of the Sports page on your channels,
+/// found in your guide (and the channels' names) in the background: from
+/// eight hours ago to two days ahead, at most every five minutes, again when
+/// the guide or the games change. Nothing is asked anywhere.
+@MainActor
+final class SportsChannelMatcher: ObservableObject {
+    static let shared = SportsChannelMatcher()
+
+    /// A game's channels, best first (by game id).
+    @Published private(set) var matches: [String: [SportsGuideMatch.Hit]] = [:]
+    @Published private(set) var running = false
+
+    private var lastRun = Date.distantPast
+    private var lastSignature = ""
+    private var task: Task<Void, Never>?
+
+    /// The channels of a game.
+    func channels(for event: SportsEvent) -> [SportsGuideMatch.Hit] { matches[event.id] ?? [] }
+
+    /// The game on a channel now (its score on the player's bar): a sure
+    /// match whose programme runs now.
+    func game(onChannel id: Int, now: Date = Date()) -> SportsEvent? {
+        let store = SportsStore.shared
+        for (eventID, hits) in matches {
+            guard hits.contains(where: { $0.channelID == id && $0.score >= 82 && ($0.start ?? .distantFuture) <= now && ($0.end ?? .distantPast) > now }),
+                  let event = store.event(id: eventID) else { continue }
+            return event
+        }
+        return nil
+    }
+
+    /// Looks again (when due): the Sports page's games against the guide.
+    func refresh(force: Bool = false) {
+        let now = Date()
+        let events = Self.events(now: now)
+        let signature = "\(events.count)|\(events.first?.id ?? "")|\(LiveTVGuide.shared.updated?.timeIntervalSince1970 ?? 0)|\(LiveTVStore.shared.listRevision)"
+        guard force || signature != lastSignature || now.timeIntervalSince(lastRun) > 5 * 60, task == nil else { return }
+        guard let database = LiveTVGuide.shared.reader(), !events.isEmpty else { return }
+        lastRun = now
+        lastSignature = signature
+
+        let live = LiveTVStore.shared
+        let channels = live.channels(inGroup: LiveTVGroup.allID)
+        var byGuide: [String: [Int]] = [:]
+        var names: [Int: String] = [:]
+        for channel in channels {
+            names[channel.streamID] = channel.name
+            if let key = LiveTVGuide.shared.guideID(for: channel)?.lowercased() { byGuide[key, default: []].append(channel.streamID) }
+        }
+        let favorites = Set(live.favoriteIDs)
+        let games: [SportsGuideMatch.Game] = events.compactMap { event in
+            guard let league = SportsCatalog.league(event.leagueId), let home = event.home?.team, let away = event.away?.team else { return nil }
+            let football = league.sport == .football
+            let a = SportsGuideMatch.names(fullName: home.fullName, name: home.name, location: home.location, football: football)
+            let b = SportsGuideMatch.names(fullName: away.fullName, name: away.name, location: away.location, football: football)
+            return SportsGuideMatch.Game(
+                id: event.id, strongA: a.strong, weakA: a.weak, strongB: b.strong, weakB: b.weak,
+                leagueWords: league.guideWords.map { SportsGuideMatch.norm($0).trimmingCharacters(in: .whitespaces) }
+                    .filter { $0.count >= 2 },
+                start: event.start)
+        }
+        guard !games.isEmpty else { return }
+        let from = (games.map(\.start).min() ?? now).addingTimeInterval(-100 * 60)
+        let to = (games.map(\.start).max() ?? now).addingTimeInterval(70 * 60)
+        let channelNames = names
+        running = true
+        task = Task.detached(priority: .utility) { [weak self] in
+            // Games by the hour they start: a programme meets only the games
+            // around its own start.
+            var byHour: [Int: [SportsGuideMatch.Game]] = [:]
+            for game in games { byHour[Int(game.start.timeIntervalSince1970 / 3600), default: []].append(game) }
+            var hits: [String: [SportsGuideMatch.Hit]] = [:]
+            database.scan(from: from, to: to) { key, start, end, title in
+                guard let ids = byGuide[key] else { return }
+                let hour = Int(start.timeIntervalSince1970 / 3600)
+                for h in (hour - 1)...(hour + 2) {
+                    for game in byHour[h] ?? [] {
+                        let score = SportsGuideMatch.score(game, title: title, start: start, end: end)
+                        guard score >= 58 else { continue }
+                        for id in ids {
+                            hits[game.id, default: []].append(.init(channelID: id, score: score, title: title, start: start, end: end))
+                        }
+                    }
+                }
+            }
+            // Channels named after the game (event channels).
+            for (id, name) in channelNames {
+                for game in games where game.start > now.addingTimeInterval(-5 * 3600) {
+                    let score = SportsGuideMatch.nameScore(game, channel: name)
+                    if score > 0 { hits[game.id, default: []].append(.init(channelID: id, score: score, title: nil, start: nil, end: nil)) }
+                }
+            }
+            var ranked: [String: [SportsGuideMatch.Hit]] = [:]
+            for (id, list) in hits { ranked[id] = SportsGuideMatch.ranked(list, names: channelNames, favorites: favorites) }
+            await MainActor.run {
+                self?.matches = ranked
+                self?.running = false
+                self?.task = nil
+            }
+        }
+    }
+
+    /// The games worth finding: two teams, from eight hours ago to two days
+    /// ahead, of the leagues shown and the teams you follow.
+    private static func events(now: Date) -> [SportsEvent] {
+        let store = SportsStore.shared
+        var seen: Set<String> = []
+        var out: [SportsEvent] = []
+        for offset in 0...2 {
+            for item in store.games(day: offset, now: now) {
+                for event in item.events where event.sides.count == 2 && event.state != .off && seen.insert(event.id).inserted
+                    && event.start > now.addingTimeInterval(-8 * 3600) && event.start < now.addingTimeInterval(56 * 3600) {
+                    out.append(event)
+                }
+            }
+        }
+        for item in store.games(day: -1, now: now) {
+            for event in item.events where event.sides.count == 2 && event.start > now.addingTimeInterval(-8 * 3600)
+                && seen.insert(event.id).inserted {
+                out.append(event)
+            }
+        }
+        return out
+    }
+}

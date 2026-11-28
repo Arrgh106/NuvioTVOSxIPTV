@@ -386,31 +386,68 @@ struct SportsFormDots: View {
 
 // MARK: Line-ups
 
+/// A shirt with its number: the kit's colour (the game's, from the feed;
+/// else the club's), the number dark on a light shirt.
+struct SportsJersey: View {
+    let color: UInt32
+    var numberColor: UInt32? = nil
+    let number: String?
+    var size: CGFloat = 46
+
+    var body: some View {
+        let light = SportsColors.isLight(color)
+        ZStack {
+            Image(systemName: "tshirt.fill")
+                .resizable()
+                .scaledToFit()
+                .foregroundColor(Color(sportsARGB: color))
+            Image(systemName: "tshirt")
+                .resizable()
+                .scaledToFit()
+                .foregroundColor(light ? Color.black.opacity(0.55) : Color.white.opacity(0.7))
+            Text(number ?? "")
+                .font(.system(size: size * 0.34, weight: .heavy))
+                .foregroundColor(numberColor.map { Color(sportsARGB: $0) } ?? (light ? .black : .white))
+                .minimumScaleFactor(0.6)
+                .offset(y: size * 0.06)
+        }
+        .frame(width: size, height: size)
+        .shadow(color: .black.opacity(0.35), radius: 2, y: 1)
+    }
+}
+
 /// The line-ups as a picture: football on a pitch (each team from its
-/// goalkeeper to its forwards, as its formation and the players' positions
-/// say), basketball and hockey by position; goals, cards and substitutions
-/// on each player; the bench beside. When the positions don't make a
-/// picture, the lists.
+/// goalkeeper to its forwards, as its formation and the players' places
+/// say), basketball and hockey by position; each player a shirt in the
+/// game's kit (the goalkeeper's own), what he did beside it; the benches
+/// at the sides. The whole width and height of the tab; the lists when the
+/// positions make no picture.
 struct SportsLineupView: View {
     let lineups: [SportsLineup]
     let event: SportsEvent
     let league: League
-    /// The room the tab has (the pitch fits in it).
+    /// The room the tab has.
     var height: CGFloat = 430
+
+    private static let benchWidth: CGFloat = 250
 
     var body: some View {
         let ordered = orderedLineups
         let layouts = ordered.map { self.layout(for: $0) }
         if ordered.count == 2, layouts.allSatisfy({ $0 != nil }) {
-            HStack(alignment: .top, spacing: 24) {
-                bench(ordered[0], alignRight: false)
-                SportsField(left: layouts[0] ?? [], right: layouts[1] ?? [],
-                            leftColor: kits(ordered).left, rightColor: kits(ordered).right,
-                            leftTitle: title(ordered[0]), rightTitle: title(ordered[1]), sport: league.sport)
-                    .frame(width: 1060, height: max(min(height - 8, 430), 280))
-                bench(ordered[1], alignRight: true)
+            GeometryReader { box in
+                let kits = kits(ordered)
+                HStack(alignment: .top, spacing: 20) {
+                    bench(ordered[0], kit: kits.left, alignRight: false)
+                    SportsField(left: layouts[0] ?? [], right: layouts[1] ?? [],
+                                leftKit: kits.left, rightKit: kits.right,
+                                leftTitle: title(ordered[0]), rightTitle: title(ordered[1]), sport: league.sport)
+                        .frame(width: max(box.size.width - 2 * Self.benchWidth - 40, 600), height: max(height - 6, 300))
+                    bench(ordered[1], kit: kits.right, alignRight: true)
+                }
+                .frame(width: box.size.width, alignment: .center)
             }
-            .frame(maxWidth: .infinity)
+            .frame(height: max(height - 6, 300))
         } else {
             HStack(alignment: .top, spacing: 80) {
                 ForEach(Array(ordered.enumerated()), id: \.offset) { _, lineup in
@@ -444,15 +481,15 @@ struct SportsLineupView: View {
         event.sides.first { $0.team.id == lineup.teamId }
     }
 
-    /// Each team's kit colour; the second team's other colour when both
-    /// look alike.
-    private func kits(_ ordered: [SportsLineup]) -> (left: UInt32, right: UInt32) {
-        let left = side(ordered[0])?.team.color ?? 0xFF555A66
-        let rightTeam = side(ordered[1])?.team
-        var right = rightTeam?.color ?? 0xFF8A8F9B
-        if SportsColors.distance(left, right) < 90 {
-            right = rightTeam?.altColor.flatMap { SportsColors.distance(left, $0) >= 90 ? $0 : nil }
-                ?? (SportsColors.isLight(left) ? 0xFF1C1F26 : 0xFFF2F2F2)
+    /// Each team's kit: the game's (the feed's), else the club's colour;
+    /// the second team's other colour when both look alike.
+    private func kits(_ ordered: [SportsLineup]) -> (left: SportsKit, right: SportsKit) {
+        let left = SportsKit(lineup: ordered[0], team: side(ordered[0])?.team)
+        var right = SportsKit(lineup: ordered[1], team: side(ordered[1])?.team)
+        if SportsColors.distance(left.shirt, right.shirt) < 90 {
+            right.shirt = side(ordered[1])?.team.altColor.flatMap { SportsColors.distance(left.shirt, $0) >= 90 ? $0 : nil }
+                ?? (SportsColors.isLight(left.shirt) ? 0xFF1C1F26 : 0xFFF2F2F2)
+            right.number = nil
         }
         return (left, right)
     }
@@ -461,38 +498,66 @@ struct SportsLineupView: View {
         [side(lineup)?.team.name ?? lineup.team, lineup.formation].compactMap { $0 }.joined(separator: " · ")
     }
 
-    /// The substitutes: the ones who came on first (minute, green arrow).
-    private func bench(_ lineup: SportsLineup, alignRight: Bool) -> some View {
+    /// The substitutes, each with his shirt: the ones who came on first
+    /// (minute, green arrow).
+    private func bench(_ lineup: SportsLineup, kit: SportsKit, alignRight: Bool) -> some View {
         let came = lineup.bench.filter { $0.subbedOn != nil }
         let rest = lineup.bench.filter { $0.subbedOn == nil }
-        return VStack(alignment: alignRight ? .trailing : .leading, spacing: 5) {
-            if let team = side(lineup)?.team { SportsTeamLogo(team: team, size: 36).padding(.bottom, 4) }
+        let rows = Int(max((height - 90) / 34, 4))
+        return VStack(alignment: alignRight ? .trailing : .leading, spacing: 6) {
+            if let team = side(lineup)?.team { SportsTeamLogo(team: team, size: 36).padding(.bottom, 2) }
             Text(L10n.string("livetv_sports_bench", fallback: "Bench").uppercased())
                 .font(.system(size: 14, weight: .heavy)).foregroundColor(.white.opacity(0.5))
-            ForEach(Array((came + rest).prefix(12).enumerated()), id: \.offset) { _, player in
-                HStack(spacing: 6) {
+            ForEach(Array((came + rest).prefix(rows).enumerated()), id: \.offset) { _, player in
+                HStack(spacing: 8) {
+                    SportsJersey(color: kit.color(for: player), numberColor: kit.numberColor(for: player), number: player.jersey, size: 28)
                     if let minute = player.subbedOn {
-                        Image(systemName: "arrow.up").font(.system(size: 13, weight: .heavy)).foregroundColor(.green)
+                        Image(systemName: "arrow.up").font(.system(size: 12, weight: .heavy)).foregroundColor(.green)
                         Text(minute).font(.system(size: 14, weight: .bold)).foregroundColor(.green).monospacedDigit()
                     }
-                    Text([player.jersey, player.shortName].compactMap { $0 }.joined(separator: " "))
+                    Text(SportsFieldPlayer.lastName(player.shortName))
                         .font(.system(size: 16, weight: player.subbedOn != nil ? .bold : .regular))
                         .foregroundColor(.white.opacity(player.subbedOn != nil ? 1 : 0.6))
                         .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                 }
             }
         }
-        .frame(width: 230, alignment: alignRight ? .trailing : .leading)
+        .frame(width: Self.benchWidth, alignment: alignRight ? .trailing : .leading)
     }
 }
 
+/// A team's kit in a game: the shirt and number colours, the goalkeeper's.
+struct SportsKit {
+    var shirt: UInt32
+    var number: UInt32?
+    var keeper: UInt32
+    var keeperNumber: UInt32?
+
+    init(lineup: SportsLineup, team: TeamInfo?) {
+        shirt = lineup.kit ?? team?.color ?? 0xFF555A66
+        number = lineup.kitNumber
+        // The goalkeeper apart: his own kit, else a colour far from the shirt.
+        keeper = lineup.keeperKit ?? (SportsColors.distance(shirt, 0xFFF2C200) > 140 ? 0xFFF2C200 : 0xFF2E7D32)
+        keeperNumber = lineup.keeperKit == nil ? nil : lineup.keeperNumber
+    }
+
+    private static func isKeeper(_ player: SportsLineupPlayer) -> Bool {
+        ["G", "GK"].contains((player.position ?? "").uppercased())
+    }
+
+    func color(for player: SportsLineupPlayer) -> UInt32 { Self.isKeeper(player) ? keeper : shirt }
+    func numberColor(for player: SportsLineupPlayer) -> UInt32? { Self.isKeeper(player) ? keeperNumber : number }
+}
+
 /// A pitch (or court, or rink) with both teams' starters: the left team
-/// from its goal to the middle, the right team mirrored.
+/// from its goal to the middle, the right team mirrored; the players spread
+/// over the whole height.
 private struct SportsField: View {
     let left: [[SportsLineupPlayer]]
     let right: [[SportsLineupPlayer]]
-    let leftColor: UInt32
-    let rightColor: UInt32
+    let leftKit: SportsKit
+    let rightKit: SportsKit
     let leftTitle: String
     let rightTitle: String
     let sport: Sport
@@ -504,13 +569,13 @@ private struct SportsField: View {
                 surface(w, h)
                 ForEach(Array(left.enumerated()), id: \.offset) { r, row in
                     ForEach(Array(row.enumerated()), id: \.offset) { i, player in
-                        SportsFieldPlayer(player: player, color: leftColor)
+                        SportsFieldPlayer(player: player, kit: leftKit)
                             .position(x: x(r, of: left.count, w: w, mirrored: false), y: y(i, of: row.count, h: h, mirrored: false))
                     }
                 }
                 ForEach(Array(right.enumerated()), id: \.offset) { r, row in
                     ForEach(Array(row.enumerated()), id: \.offset) { i, player in
-                        SportsFieldPlayer(player: player, color: rightColor)
+                        SportsFieldPlayer(player: player, kit: rightKit)
                             .position(x: x(r, of: right.count, w: w, mirrored: true), y: y(i, of: row.count, h: h, mirrored: true))
                     }
                 }
@@ -537,11 +602,12 @@ private struct SportsField: View {
         return mirrored ? w * (1 - share) : w * share
     }
 
-    /// Spread across; a team playing right to left has its left at the
-    /// bottom.
+    /// Spread over the height (clear of the titles on top); a team playing
+    /// right to left has its left at the bottom.
     private func y(_ index: Int, of count: Int, h: CGFloat, mirrored: Bool) -> CGFloat {
         let slot = mirrored ? count - 1 - index : index
-        return h * 0.1 + h * 0.82 * CGFloat(slot + 1) / CGFloat(count + 1)
+        let top = h * 0.08, room = h * 0.86
+        return top + room * (CGFloat(slot) + 0.5) / CGFloat(count)
     }
 
     @ViewBuilder
@@ -554,11 +620,11 @@ private struct SportsField: View {
                                startPoint: .top, endPoint: .bottom)
                 Rectangle().strokeBorder(line, lineWidth: 2).padding(10)
                 Rectangle().fill(line).frame(width: 2).padding(.vertical, 10)
-                Circle().strokeBorder(line, lineWidth: 2).frame(width: h * 0.28, height: h * 0.28)
+                Circle().strokeBorder(line, lineWidth: 2).frame(width: h * 0.26, height: h * 0.26)
                 HStack {
-                    Rectangle().strokeBorder(line, lineWidth: 2).frame(width: w * 0.13, height: h * 0.52)
+                    Rectangle().strokeBorder(line, lineWidth: 2).frame(width: w * 0.12, height: h * 0.5)
                     Spacer()
-                    Rectangle().strokeBorder(line, lineWidth: 2).frame(width: w * 0.13, height: h * 0.52)
+                    Rectangle().strokeBorder(line, lineWidth: 2).frame(width: w * 0.12, height: h * 0.5)
                 }
                 .padding(.horizontal, 10)
             }
@@ -588,60 +654,54 @@ private struct SportsField: View {
     }
 }
 
-/// A player on the field: his number on his team's colour, his name, and
-/// what he did (goals, a card, the minute he went off).
-private struct SportsFieldPlayer: View {
+/// A player on the field: his shirt with the number, his name below, the
+/// minute he went off under it; goals and a card beside the shirt, clear
+/// of the name.
+struct SportsFieldPlayer: View {
     let player: SportsLineupPlayer
-    let color: UInt32
+    let kit: SportsKit
 
     var body: some View {
-        let light = SportsColors.isLight(color)
-        VStack(spacing: 5) {
-            ZStack {
-                Circle().fill(Color(sportsARGB: color))
-                Circle().strokeBorder(light ? Color.black.opacity(0.55) : Color.white.opacity(0.85), lineWidth: 2)
-                Text(player.jersey ?? "").font(.system(size: 17, weight: .heavy)).foregroundColor(light ? .black : .white)
-            }
-            .frame(width: 44, height: 44)
-            .overlay(alignment: .topTrailing) {
-                if player.goals > 0 {
-                    HStack(spacing: 1) {
-                        Image(systemName: "soccerball").font(.system(size: 13, weight: .bold))
-                        if player.goals > 1 { Text("\(player.goals)").font(.system(size: 12, weight: .heavy)) }
+        VStack(spacing: 2) {
+            SportsJersey(color: kit.color(for: player), numberColor: kit.numberColor(for: player), number: player.jersey, size: 46)
+                .overlay(alignment: .trailing) {
+                    if player.goals > 0 {
+                        HStack(spacing: 1) {
+                            Image(systemName: "soccerball").font(.system(size: 13, weight: .bold))
+                            if player.goals > 1 { Text("\(player.goals)").font(.system(size: 12, weight: .heavy)) }
+                        }
+                        .foregroundColor(.white)
+                        .padding(3)
+                        .background(Capsule().fill(Color.black.opacity(0.75)))
+                        .fixedSize()
+                        .offset(x: 26)
                     }
-                    .padding(3)
-                    .background(Capsule().fill(Color.black.opacity(0.7)))
-                    .offset(x: 12, y: -8)
                 }
-            }
-            .overlay(alignment: .topLeading) {
-                if player.red || player.yellow {
-                    RoundedRectangle(cornerRadius: 2).fill(player.red ? Color.red : Color.yellow)
-                        .frame(width: 11, height: 15)
-                        .offset(x: -6, y: -6)
-                }
-            }
-            // Beside the disc, clear of the name below.
-            .overlay(alignment: .trailing) {
-                if let minute = player.subbedOff {
-                    HStack(spacing: 1) {
-                        Image(systemName: "arrow.down").font(.system(size: 10, weight: .heavy))
-                        Text(minute).font(.system(size: 11, weight: .heavy))
+                .overlay(alignment: .leading) {
+                    if player.red || player.yellow {
+                        RoundedRectangle(cornerRadius: 2).fill(player.red ? Color.red : Color.yellow)
+                            .frame(width: 11, height: 15)
+                            .overlay(RoundedRectangle(cornerRadius: 2).strokeBorder(Color.black.opacity(0.35), lineWidth: 1))
+                            .offset(x: -14)
                     }
-                    .foregroundColor(.white)
-                    .padding(.horizontal, 4).padding(.vertical, 1)
-                    .background(Capsule().fill(Color(red: 0.85, green: 0.25, blue: 0.3)))
-                    .fixedSize()
-                    .offset(x: 44, y: 8)
                 }
-            }
             Text(Self.lastName(player.shortName))
                 .font(.system(size: 14, weight: .bold))
                 .foregroundColor(.white)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
-                .frame(maxWidth: 110)
+                .frame(maxWidth: 120)
                 .shadow(color: .black.opacity(0.8), radius: 2)
+            if let minute = player.subbedOff {
+                HStack(spacing: 1) {
+                    Image(systemName: "arrow.down").font(.system(size: 9, weight: .heavy))
+                    Text(minute).font(.system(size: 11, weight: .heavy))
+                }
+                .foregroundColor(.white)
+                .padding(.horizontal, 5).padding(.vertical, 1)
+                .background(Capsule().fill(Color(red: 0.85, green: 0.25, blue: 0.3)))
+                .fixedSize()
+            }
         }
     }
 

@@ -71,6 +71,12 @@ struct SportsLineup: Hashable, Sendable {
     let players: [String]
     var starters: [SportsLineupPlayer] = []
     var bench: [SportsLineupPlayer] = []
+    /// The game's kit when the feed says (0xAARRGGBB): the shirt, its
+    /// number, the goalkeeper's.
+    var kit: UInt32? = nil
+    var kitNumber: UInt32? = nil
+    var keeperKit: UInt32? = nil
+    var keeperNumber: UInt32? = nil
 }
 
 struct SportsGameExtras: Sendable {
@@ -373,13 +379,25 @@ enum SportsSummary {
         let teams = SportsMoments.lineups(root)
         var order: [String] = a(root, "rosters").compactMap { s(o($0, "team"), "id") }
         if order.isEmpty { order = a(o(root, "boxscore"), "players").compactMap { s(o($0, "team"), "id") } }
+        // ESPN's kit of the game ("uniform": its colour and the other one).
+        var kits: [String: (UInt32?, UInt32?)] = [:]
+        for r in a(root, "rosters") {
+            guard let id = s(o(r, "team"), "id"), let uniform = o(r, "uniform") else { continue }
+            kits[id] = (SportsMoments.hexColor(s(uniform, "color")), SportsMoments.hexColor(s(uniform, "alternateColor")))
+        }
         return order.compactMap { id -> SportsLineup? in
             guard let team = teams[id] else { return nil }
             let starters = team.players.filter(\.starter)
             guard starters.count >= 5 else { return nil }
-            return SportsLineup(team: nameOf(id, nil), teamId: id, formation: team.formation,
-                                players: starters.map { [$0.jersey, $0.shortName].compactMap { $0 }.joined(separator: " ") },
-                                starters: starters, bench: team.players.filter { !$0.starter })
+            var lineup = SportsLineup(team: nameOf(id, nil), teamId: id, formation: team.formation,
+                                      players: starters.map { [$0.jersey, $0.shortName].compactMap { $0 }.joined(separator: " ") },
+                                      starters: starters, bench: team.players.filter { !$0.starter })
+            if let kit = kits[id], let shirt = kit.0 {
+                lineup.kit = shirt
+                // The other colour as the number when it reads on the shirt.
+                if let other = kit.1, SportsMoments.colorDistance(shirt, other) > 120 { lineup.kitNumber = other }
+            }
+            return lineup
         }.prefix(2).map { $0 }
     }
 

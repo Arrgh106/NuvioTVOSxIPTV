@@ -282,10 +282,15 @@ enum SportsAPIFootball {
             let bench = lineup.bench.compactMap { player($0, starter: false) }
             guard !xi.isEmpty else { continue }
             let side = ours ? ourHome : ourAway
-            let built = SportsLineup(team: side?.team.name ?? (lineup.team["name"] as? String ?? ""), teamId: side?.team.id,
+            var built = SportsLineup(team: side?.team.name ?? (lineup.team["name"] as? String ?? ""), teamId: side?.team.id,
                                      formation: lineup.formation,
                                      players: xi.map { [$0.jersey, $0.shortName].compactMap { $0 }.joined(separator: " ") },
                                      starters: xi, bench: bench)
+            let colors = object(lineup.team["colors"])
+            built.kit = SportsMoments.hexColor(object(colors?["player"])?["primary"] as? String)
+            built.kitNumber = SportsMoments.hexColor(object(colors?["player"])?["number"] as? String)
+            built.keeperKit = SportsMoments.hexColor(object(colors?["goalkeeper"])?["primary"] as? String)
+            built.keeperNumber = SportsMoments.hexColor(object(colors?["goalkeeper"])?["number"] as? String)
             if ours { detail.home = built } else { detail.away = built }
         }
 

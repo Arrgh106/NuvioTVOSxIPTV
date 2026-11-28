@@ -15,6 +15,11 @@ struct SportsGamePage: View {
     @State private var extras: SportsGameExtras?
     @State private var tab: Tab = .overview
     @State private var now = Date()
+    /// API-Football's part still coming (line-ups, cards…).
+    @State private var gettingMore = false
+    @ObservedObject private var matcher = SportsChannelMatcher.shared
+    /// Several channels show it: which one.
+    @State private var choosingChannel = false
     @Namespace private var focusSpace
 
     enum Tab: String, CaseIterable, Identifiable {
@@ -77,7 +82,14 @@ struct SportsGamePage: View {
                 if event.state == .live || (event.state == .pre && event.start.timeIntervalSinceNow < 15 * 60) {
                     await store.refreshGame(event)
                 }
-                if let fresh = self.event, let found = await store.extras(for: fresh) { extras = found }
+                // What's here at once first (the 3. Liga: OpenLigaDB's), then
+                // API-Football's part when it's in.
+                if let fresh = self.event, extras == nil, let quick = await store.extras(for: fresh, withAPI: false) { extras = quick }
+                if let fresh = self.event {
+                    gettingMore = SportsAPIFootballStore.shared.hasKey && SportsAPIFootball.leagueIDs[fresh.leagueId] != nil
+                    if let found = await store.extras(for: fresh) { extras = found }
+                    gettingMore = false
+                }
                 if let event = self.event, let extras, !tabs(event, extras).contains(tab), let first = tabs(event, extras).first {
                     tab = first
                 }
@@ -125,6 +137,15 @@ struct SportsGamePage: View {
                 Text(SportsView.whenLine(event, hideScores: settings.hides(event)))
                     .font(.system(size: 28, weight: .bold))
                     .foregroundColor(LiveTVTheme.accent)
+                watchButton(event)
+                if gettingMore {
+                    HStack(spacing: 10) {
+                        ProgressView()
+                        Text(L10n.string("livetv_sports_getting_lineups", fallback: "Getting line-ups and cards…"))
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundColor(.white.opacity(0.65))
+                    }
+                }
                 if let countdown = Self.countdown(event, now: now) {
                     Text(countdown).font(.system(size: 22)).foregroundColor(.white.opacity(0.75))
                 }
@@ -155,7 +176,7 @@ struct SportsGamePage: View {
                     GeometryReader { box in
                         tabContent(list.contains(tab) ? tab : list[0], event: event, league: league, extras: extras,
                                    height: box.size.height)
-                            .frame(maxWidth: 1400)
+                            .frame(maxWidth: (list.contains(tab) ? tab : list[0]) == .lineups ? .infinity : 1400)
                             .frame(width: box.size.width, height: box.size.height, alignment: .top)
                     }
                 }
@@ -165,6 +186,42 @@ struct SportsGamePage: View {
         .padding(.vertical, 50)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .focusScope(focusSpace)
+    }
+
+    /// Watch it on your channel (17e): at once with one, a choice with
+    /// several; the page closes and Live TV plays it.
+    @ViewBuilder
+    private func watchButton(_ event: SportsEvent) -> some View {
+        let hits = matcher.channels(for: event)
+        let channels = hits.compactMap { LiveTVStore.shared.channel(id: $0.channelID) }
+        if let first = channels.first {
+            SportsChip(title: L10n.format("livetv_sports_watch_on_format", fallback: "Watch on %@", first.name)
+                       + (channels.count > 1 ? "  +\(channels.count - 1)" : ""),
+                       systemImage: "play.fill", selected: false) {
+                if channels.count > 1 { choosingChannel = true } else { watch(first.streamID, all: channels.map(\.streamID)) }
+            }
+            .padding(.vertical, 4)
+            .liveTVPicker(isPresented: $choosingChannel) {
+                LiveTVPickerWindow(
+                    title: L10n.string("livetv_sports_watch_title", fallback: "Watch on"),
+                    subtitle: L10n.string("livetv_sports_watch_detail", fallback: "Your channels showing this game, best first."),
+                    systemImage: "play.tv",
+                    options: zip(hits, channels).map { hit, channel in
+                        LiveTVPickerOption(id: String(channel.streamID), title: channel.name + (hit.title.map { " · " + $0 } ?? ""))
+                    },
+                    selected: "",
+                    onPick: { id in if let channelID = Int(id) { watch(channelID, all: channels.map(\.streamID)) } },
+                    onClose: { choosingChannel = false })
+            }
+        }
+    }
+
+    private func watch(_ channelID: Int, all: [Int]) {
+        choosingChannel = false
+        dismiss()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+            LiveTVWatch.shared.watch(LiveTVWatchRequest(channelID: channelID, listIDs: all))
+        }
     }
 
     /// The round or match day ("14. Spieltag", "Week 12", "Group A"), not

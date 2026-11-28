@@ -277,6 +277,23 @@ enum SportsMoments {
         return text
     }
 
+    /// How far apart two colours look (0 the same, ~440 black and white).
+    static func colorDistance(_ a: UInt32, _ b: UInt32) -> Double {
+        func parts(_ c: UInt32) -> (Double, Double, Double) {
+            (Double((c >> 16) & 0xFF), Double((c >> 8) & 0xFF), Double(c & 0xFF))
+        }
+        let x = parts(a), y = parts(b)
+        return ((x.0 - y.0) * (x.0 - y.0) * 0.3 + (x.1 - y.1) * (x.1 - y.1) * 0.59 + (x.2 - y.2) * (x.2 - y.2) * 0.11).squareRoot() * 1.7
+    }
+
+    /// "00cc00" (or "#00CC00") as 0xFF00CC00.
+    static func hexColor(_ text: String?) -> UInt32? {
+        guard var hex = text?.trimmingCharacters(in: .whitespaces), !hex.isEmpty else { return nil }
+        if hex.hasPrefix("#") { hex.removeFirst() }
+        guard hex.count == 6, let value = UInt32(hex, radix: 16) else { return nil }
+        return 0xFF00_0000 | value
+    }
+
     // MARK: Line-ups
 
     /// Each team's players (starters and bench, with goals, cards and

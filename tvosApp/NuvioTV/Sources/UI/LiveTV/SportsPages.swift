@@ -149,9 +149,6 @@ struct SportsTablesView: View {
         let list = candidates.filter { !store.noTable.contains($0.id) }
         let league = list.first { $0.id == leagueID } ?? list.first
         VStack(alignment: .leading, spacing: 10) {
-            if movingID != nil {
-                SportsMoveHint().padding(.horizontal, 60)
-            }
             ScrollViewReader { proxy in
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 14) {
@@ -578,7 +575,7 @@ private struct SportsLeagueChip: View {
 /// What the remote does while a chip moves.
 struct SportsMoveHint: View {
     var body: some View {
-        Text(L10n.string("livetv_sports_move_hint", fallback: "◀ ▶ move  ·  ▲ to the front  ·  ▼ to the end  ·  Menu: done"))
+        Text(L10n.string("livetv_sports_move_hint", fallback: "Swipe or click ◀ ▶ to move  ·  ▲ to the front  ·  OK or Back: done"))
             .font(.system(size: 18, weight: .bold))
             .foregroundColor(LiveTVTheme.accent)
     }

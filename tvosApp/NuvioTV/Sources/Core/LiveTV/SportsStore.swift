@@ -204,7 +204,8 @@ final class SportsStore: ObservableObject {
     static let shared = SportsStore()
 
     /// The page's days: a week back to a week ahead (as Android's).
-    static let daysBack = 7
+    /// Back to yesterday (older results: the teams' schedules), a week ahead.
+    static let daysBack = 1
     static let daysAhead = 7
 
     /// Games by "league|ESPN day" (OpenLigaDB: "league|S2026", a season).
@@ -690,7 +691,9 @@ final class SportsStore: ObservableObject {
     /// The summary of a game (scoring, stats, leaders, line-ups, table,
     /// info, chances): kept 25 s while it's on, 30 minutes otherwise (as
     /// Android's). OpenLigaDB: its goals and the table.
-    func extras(for event: SportsEvent) async -> SportsGameExtras? {
+    /// `withAPI`: API-Football's part too (a game's page; the Sports page's
+    /// panel doesn't spend your requests).
+    func extras(for event: SportsEvent, withAPI: Bool = true) async -> SportsGameExtras? {
         guard let league = SportsCatalog.league(event.leagueId) else { return nil }
         if league.onOpenLiga {
             var extras = SportsGameExtras()
@@ -723,7 +726,7 @@ final class SportsStore: ObservableObject {
             }
             // With your API-Football key (17h): cards, substitutions and
             // assists, the line-ups, stats, referee and venue.
-            if let detail = await SportsAPIFootballStore.shared.detail(for: event, league: league) {
+            if withAPI, let detail = await SportsAPIFootballStore.shared.detail(for: event, league: league) {
                 if !detail.moments.isEmpty { extras.moments = detail.moments }
                 extras.lineups = [detail.home, detail.away].compactMap { $0 }
                 if !detail.stats.isEmpty { extras.stats = detail.stats }
