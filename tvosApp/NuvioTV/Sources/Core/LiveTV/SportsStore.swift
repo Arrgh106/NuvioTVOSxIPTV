@@ -15,6 +15,7 @@ final class SportsSettings: ObservableObject {
         static let sportOrder = "livetv.sports.sportOrder"
         static let hiddenSports = "livetv.sports.hiddenSports"
         static let hideOdds = "livetv.sports.hideOdds"
+        static let leagueOrder = "livetv.sports.leagueOrder"
     }
 
     /// Which scores show (17d): all, all but the live ones (results
@@ -50,12 +51,17 @@ final class SportsSettings: ObservableObject {
         didSet { ProfileSettings.current.set(Array(hiddenSports).sorted(), forKey: Key.hiddenSports) }
     }
 
+    /// Your order of the leagues (moved on the Tables page or in
+    /// Settings); empty: the region's.
+    @Published var leagueOrder: [String] { didSet { ProfileSettings.current.set(leagueOrder, forKey: Key.leagueOrder) } }
+
     /// Betting odds by a game (on unless turned off).
     @Published var showsOdds: Bool { didSet { ProfileSettings.current.set(!showsOdds, forKey: Key.hideOdds) } }
 
     private init() {
         let store = ProfileSettings.current
         showsOdds = !store.bool(forKey: Key.hideOdds)
+        leagueOrder = store.stringArray(forKey: Key.leagueOrder) ?? []
         region = store.string(forKey: Key.region) ?? ""
         scoreMode = Self.scoreMode(store)
         changedLeagues = Set(store.stringArray(forKey: Key.changedLeagues) ?? [])
@@ -68,6 +74,7 @@ final class SportsSettings: ObservableObject {
     func reload() {
         let store = ProfileSettings.current
         showsOdds = !store.bool(forKey: Key.hideOdds)
+        leagueOrder = store.stringArray(forKey: Key.leagueOrder) ?? []
         region = store.string(forKey: Key.region) ?? ""
         scoreMode = Self.scoreMode(store)
         changedLeagues = Set(store.stringArray(forKey: Key.changedLeagues) ?? [])
@@ -88,6 +95,12 @@ final class SportsSettings: ObservableObject {
 
     func toggleSport(_ sport: Sport) {
         if hiddenSports.contains(sport.rawValue) { hiddenSports.remove(sport.rawValue) } else { hiddenSports.insert(sport.rawValue) }
+    }
+
+    /// Moves a league to a place among the ones listed (the Tables page's
+    /// chips, Settings).
+    func moveLeague(_ id: String, to index: Int, among shown: [League]) {
+        leagueOrder = SportsCatalog.movingLeague(id, to: index, among: shown.map(\.id))
     }
 
     func moveSport(_ sport: Sport, by offset: Int, among shown: [Sport]) {
@@ -143,13 +156,13 @@ final class SportsSettings: ObservableObject {
         func home(_ league: League) -> Int {
             league.sport == .football && SportsCatalog.inRegion(league, region: "", country: country) ? 0 : 1
         }
-        return SportsCatalog.all.filter { $0.hasFeed && isShown($0) && isSportShown($0.sport) }
-            .enumerated()
+        let natural = SportsCatalog.all.filter { $0.hasFeed && isShown($0) && isSportShown($0.sport) }
+        return SportsCatalog.ordered(natural.enumerated()
             .sorted {
                 (order.firstIndex(of: $0.element.sport) ?? 99, home($0.element), $0.offset)
                     < (order.firstIndex(of: $1.element.sport) ?? 99, home($1.element), $1.offset)
             }
-            .map(\.element)
+            .map(\.element), custom: leagueOrder)
     }
 
     // MARK: Teams you follow
@@ -454,10 +467,12 @@ final class SportsStore: ObservableObject {
         }
     }
 
-    /// One team's schedule; its season comes back too (for its leaders).
+    /// One team's schedule; its season comes back too (for its leaders),
+    /// and whether every request answered. A part that failed never
+    /// empties what was there: the games found join the ones kept.
     @discardableResult
-    private func refreshSchedule(_ team: TeamInfo) async -> (year: Int, type: Int)? {
-        guard let league = SportsCatalog.league(team.leagueId), league.onESPN, let path = league.espnPath else { return nil }
+    private func refreshSchedule(_ team: TeamInfo) async -> (season: (year: Int, type: Int)?, complete: Bool) {
+        guard let league = SportsCatalog.league(team.leagueId), league.onESPN, let path = league.espnPath else { return (nil, false) }
         let variants = league.sport == .football ? ["", "?fixture=true"] : [""]
         let urls = variants.compactMap {
             URL(string: "https://site.api.espn.com/apis/site/v2/sports/\(path)/teams/\(team.id)/schedule\($0)")
@@ -467,32 +482,51 @@ final class SportsStore: ObservableObject {
             for url in urls { group.addTask { await Self.fetch(url) } }
             for await data in group { if let data { answers.append(data) } }
         }
+        let complete = answers.count == urls.count
         let events = answers.flatMap { SportsESPN.parseSchedule(league, data: $0) }
-        if !events.isEmpty || schedules[team.key] == nil {
+        if complete, !events.isEmpty {
             schedules[team.key] = Board(fetchedAt: Date(), events: events)
+        } else if !events.isEmpty {
+            var byID = Dictionary((schedules[team.key]?.events ?? []).map { ($0.id, $0) }, uniquingKeysWith: { _, new in new })
+            for event in events { byID[event.id] = event }
+            schedules[team.key] = Board(fetchedAt: schedules[team.key]?.fetchedAt ?? .distantPast,
+                                        events: byID.values.sorted { $0.start < $1.start })
+        } else if schedules[team.key] == nil {
+            schedules[team.key] = Board(fetchedAt: .distantPast, events: [])
         }
-        return answers.lazy.compactMap { SportsTeams.scheduleSeason($0) }.first
+        return (answers.lazy.compactMap { SportsTeams.scheduleSeason($0) }.first, complete)
     }
 
-    /// A team shown in the Tables page's panel: its games (any team, not
-    /// only the ones you follow) and its top players with their pictures,
-    /// all asked side by side; kept an hour.
-    func loadTeam(_ team: TeamInfo) async {
-        guard let league = SportsCatalog.league(team.leagueId), !teamLoading.contains(team.key) else { return }
+    /// The team panels being filled (their "Loading…").
+    @Published private(set) var teamsLoading: Set<String> = []
+
+    /// A team shown in the Tables page's panel: its games and its top
+    /// players, asked side by side. It runs to the end even when focus moves
+    /// on (the panel shows it when you come back); it counts as done for an
+    /// hour only when every part came, else it's asked again next time.
+    func wantTeam(_ team: TeamInfo) {
+        guard !teamsLoading.contains(team.key) else { return }
         if let at = teamAt[team.key], Date().timeIntervalSince(at) < 3600 { return }
-        teamLoading.insert(team.key)
-        defer { teamLoading.remove(team.key) }
+        teamsLoading.insert(team.key)
+        Task { [weak self] in
+            await self?.loadTeam(team)
+            self?.teamsLoading.remove(team.key)
+        }
+    }
+
+    private func loadTeam(_ team: TeamInfo) async {
+        guard let league = SportsCatalog.league(team.leagueId) else { return }
         if league.onOpenLiga {
             // The season in one request: games and goals.
             let key = league.id + "|S\(SportsOpenLiga.season(Date()))"
             if boards[key] == nil, let data = await Self.fetchBoard(league, key: key) { store(league, key: key, data: data) }
             teamLeaders[team.key] = SportsTeams.openLigaScorers(team: team.name, goals: Array(openLigaGoals.values))
-            teamAt[team.key] = Date()
+            if boards[key] != nil { teamAt[team.key] = Date() }
             return
         }
-        guard let season = await refreshSchedule(team) else { return }
-        teamAt[team.key] = Date()
-        guard let url = SportsTeams.leadersURL(league, teamID: team.id, year: season.year, type: season.type),
+        let schedule = await refreshSchedule(team)
+        guard let season = schedule.season,
+              let url = SportsTeams.leadersURL(league, teamID: team.id, year: season.year, type: season.type),
               let data = await Self.fetch(url) else { return }
         let picks = SportsTeams.parseLeaders(data)
         var found: [Int: SportsTeamLeader] = [:]
@@ -505,7 +539,9 @@ final class SportsStore: ObservableObject {
             }
             for await (index, leader) in group { if let leader { found[index] = leader } }
         }
-        teamLeaders[team.key] = found.keys.sorted().compactMap { found[$0] }
+        let leaders = found.keys.sorted().compactMap { found[$0] }
+        if !leaders.isEmpty || teamLeaders[team.key] == nil { teamLeaders[team.key] = leaders }
+        if schedule.complete, found.count == picks.count { teamAt[team.key] = Date() }
     }
 
     /// A followed team's games: the latest copy of each (a day's board

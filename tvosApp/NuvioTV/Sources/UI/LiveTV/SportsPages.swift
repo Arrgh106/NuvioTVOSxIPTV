@@ -119,6 +119,10 @@ struct SportsMyTeamsView: View {
 struct SportsTablesView: View {
     /// The team in focus (the page's backdrop).
     var onFocus: (TeamInfo) -> Void = { _ in }
+    /// A league chip being moved: the rest of the page holds still.
+    var onMoving: (Bool) -> Void = { _ in }
+    /// The league chip being moved (long press on it).
+    @State private var movingID: String?
     @ObservedObject private var store = SportsStore.shared
     @ObservedObject private var settings = SportsSettings.shared
     @State private var leagueID: String?
@@ -133,7 +137,7 @@ struct SportsTablesView: View {
                 list.insert(league, at: 0)
             }
         }
-        return list
+        return SportsCatalog.ordered(list, custom: settings.leagueOrder)
     }
 
     var body: some View {
@@ -141,23 +145,42 @@ struct SportsTablesView: View {
         let list = candidates.filter { !store.noTable.contains($0.id) }
         let league = list.first { $0.id == leagueID } ?? list.first
         VStack(alignment: .leading, spacing: 10) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 14) {
-                    ForEach(list) { item in
-                        SportsLeagueChip(league: item, logo: store.leagueLogos[item.id], selected: item.id == league?.id) {
-                            leagueID = item.id
-                            focusedRow = nil
-                        }
-                        .onAppear { store.wantLogo(item) }
-                    }
-                }
-                .padding(.horizontal, 60)
-                .padding(.vertical, 14)
+            if movingID != nil {
+                SportsMoveHint().padding(.horizontal, 60)
             }
-            .scrollClipDisabledIfAvailable()
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 14) {
+                        ForEach(list) { item in
+                            SportsLeagueChip(
+                                league: item, logo: store.leagueLogos[item.id], selected: item.id == league?.id,
+                                moving: movingID == item.id,
+                                action: {
+                                    leagueID = item.id
+                                    focusedRow = nil
+                                },
+                                onLongPress: { startMoving(item.id) },
+                                onMove: { move(item.id, $0, list: list, proxy: proxy) },
+                                onDone: stopMoving)
+                            // While one moves, the others can't take focus.
+                            .disabled(movingID != nil && movingID != item.id)
+                            .id(item.id)
+                            .onAppear { store.wantLogo(item) }
+                        }
+                    }
+                    .padding(.horizontal, 60)
+                    .padding(.vertical, 14)
+                }
+                .scrollClipDisabledIfAvailable()
+            }
             .focusSection()
             if let league {
+                // A new league: a new table and panel (nothing kept from the
+                // one before; ESPN numbers a club the same in every
+                // competition).
                 content(league)
+                    .id(league.id)
+                    .disabled(movingID != nil)
                     .task(id: league.id) { await store.loadStandings(league) }
             }
         }
@@ -189,6 +212,32 @@ struct SportsTablesView: View {
 
     private func team(_ row: SportsStandingsRow, league: League) -> TeamInfo {
         row.team(in: league)
+    }
+
+    // MARK: Moving a league (long press, ◀ ▶, ▲ to the front, Menu: done)
+
+    private func startMoving(_ id: String) {
+        movingID = id
+        onMoving(true)
+    }
+
+    private func stopMoving() {
+        movingID = nil
+        onMoving(false)
+    }
+
+    private func move(_ id: String, _ direction: MoveCommandDirection, list: [League], proxy: ScrollViewProxy) {
+        guard let index = list.firstIndex(where: { $0.id == id }) else { return }
+        let target: Int
+        switch direction {
+        case .left: target = index - 1
+        case .right: target = index + 1
+        case .up: target = 0
+        case .down: target = list.count - 1
+        @unknown default: return
+        }
+        withAnimation(.easeOut(duration: 0.18)) { settings.moveLeague(id, to: target, among: list) }
+        proxy.scrollTo(id, anchor: .center)
     }
 
     /// The team in focus: badge, place, numbers, last result, next game.
@@ -231,6 +280,15 @@ struct SportsTablesView: View {
                     SportsGameLine(label: L10n.string("livetv_sports_next_game", fallback: "Next"), event: next, team: info,
                                    hideScore: settings.hides(next))
                 }
+                // What's still coming, said instead of a gap.
+                if store.teamsLoading.contains(info.key), last == nil || (store.teamLeaders[info.key] ?? []).isEmpty {
+                    HStack(spacing: 10) {
+                        ProgressView()
+                        Text(L10n.string("livetv_sports_team_loading", fallback: "Getting the games…"))
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundColor(.white.opacity(0.6))
+                    }
+                }
                 // Top scorer and top assists (other sports: their first two
                 // leaders), with a small picture.
                 ForEach(store.teamLeaders[info.key] ?? [], id: \.category) { leader in
@@ -263,7 +321,7 @@ struct SportsTablesView: View {
             .task(id: info.key) {
                 try? await Task.sleep(nanoseconds: 200_000_000)
                 guard !Task.isCancelled else { return }
-                await store.loadTeam(info)
+                store.wantTeam(info)
             }
             .modifier(LiveTVGlass(shape: RoundedRectangle(cornerRadius: 28, style: .continuous)))
             .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
@@ -351,20 +409,20 @@ struct SportsStandingsTable: View {
             ScrollView(.vertical, showsIndicators: false) {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(standings.groups, id: \.name) { group in
-                        if standings.groups.count > 1 {
-                            Text(group.name)
+                        if let title = standings.groups.count > 1 ? group.name : SportsStandings.phaseName(group.name, league: league.name) {
+                            Text(title)
                                 .font(.system(size: 24, weight: .bold))
                                 .padding(.top, 18)
                                 .padding(.bottom, 6)
                                 .padding(.horizontal, 20)
                         }
                         head
-                        ForEach(Array(group.rows.enumerated()), id: \.element.id) { index, row in
+                        ForEach(Array(group.rows.enumerated()), id: \.offset) { index, row in
                             SportsTableRowView(row: row, columns: standings.columns,
                                                mine: settings.isFollowed(row.team(in: league)),
                                                marked: highlight.contains(row.id),
                                                shaded: index % 2 == 1, onFocus: { onFocus(row) })
-                                .id(row.id)
+                                .id(SportsStandings.rowKey(league: league.id, group: group.name, team: row.id))
                         }
                     }
                     if !zones.isEmpty {
@@ -385,11 +443,14 @@ struct SportsStandingsTable: View {
             .onAppear {
                 // The game's first team in view.
                 let first = standings.groups.flatMap(\.rows).first { highlight.contains($0.id) }
-                if let first { proxy.scrollTo(first.id, anchor: .center) }
+                if let first, let group = standings.find(first.id)?.group {
+                    proxy.scrollTo(SportsStandings.rowKey(league: league.id, group: group.name, team: first.id), anchor: .center)
+                }
             }
         }
         .modifier(LiveTVGlass(shape: RoundedRectangle(cornerRadius: 28, style: .continuous)))
         .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
+        .id(league.id)
     }
 
     private var head: some View {
@@ -440,12 +501,14 @@ private struct SportsTableRowView: View {
                     .font(.system(size: 22, weight: .bold))
                     .frame(width: 46, alignment: .leading)
                 ZStack {
-                    if let url = SportsTeamLogo.url(row.logo, size: 38) {
+                    Circle().fill(Color.white.opacity(0.92))
+                    if let url = SportsTeamLogo.url(row.logo, size: 40) {
                         SportsImage(url: url) { Color.clear }
+                            .padding(6)
                     }
                 }
-                .frame(width: 38, height: 38)
-                .padding(.trailing, 16)
+                .frame(width: 40, height: 40)
+                .padding(.trailing, 14)
                 HStack(spacing: 10) {
                     Text(row.name).lineLimit(1)
                     // A team you follow.
@@ -484,27 +547,29 @@ private struct SportsLeagueChip: View {
     let league: League
     let logo: String?
     let selected: Bool
+    var moving = false
     let action: () -> Void
-    @FocusState private var focused: Bool
+    var onLongPress: () -> Void = {}
+    var onMove: (MoveCommandDirection) -> Void = { _ in }
+    var onDone: () -> Void = {}
 
     var body: some View {
-        Button(action: action) {
+        SportsChipBody(selected: selected, moving: moving, height: 52, action: action,
+                       onLongPress: onLongPress, onMove: onMove, onDone: onDone) { focused in
             HStack(spacing: 10) {
                 SportsLeagueLogo(league: league, logo: logo, size: 28)
                 Text(league.name).font(.system(size: 20, weight: selected ? .bold : .semibold)).lineLimit(1)
             }
-            .foregroundColor(focused ? .black : (selected ? LiveTVTheme.accent : .white.opacity(0.9)))
-            .padding(.horizontal, 20)
-            .frame(height: 52)
-            .background(Capsule().fill(focused ? Color.white : (selected ? Color.white.opacity(0.24) : Color.white.opacity(0.1))))
-            .overlay(Capsule().strokeBorder(Color.white.opacity(focused ? 0 : 0.14), lineWidth: 1))
-            .shadow(color: .black.opacity(focused ? 0.35 : 0), radius: 10, y: 4)
         }
-        .buttonStyle(PosterCardButtonStyle())
-        .focused($focused)
-        .focusEffectDisabledIfAvailable()
-        .scaleEffect(focused ? 1.06 : 1)
-        .animation(.easeOut(duration: 0.14), value: focused)
+    }
+}
+
+/// What the remote does while a chip moves.
+struct SportsMoveHint: View {
+    var body: some View {
+        Text(L10n.string("livetv_sports_move_hint", fallback: "◀ ▶ move  ·  ▲ to the front  ·  ▼ to the end  ·  Menu: done"))
+            .font(.system(size: 18, weight: .bold))
+            .foregroundColor(LiveTVTheme.accent)
     }
 }
 

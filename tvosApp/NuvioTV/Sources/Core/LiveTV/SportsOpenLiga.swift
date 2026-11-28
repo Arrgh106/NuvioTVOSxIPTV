@@ -29,12 +29,22 @@ enum SportsOpenLiga {
     static func logo(_ link: String?) -> String? {
         guard let link, !link.isEmpty else { return nil }
         let marker = "upload.wikimedia.org/wikipedia/"
-        guard link.lowercased().hasSuffix(".svg"), let range = link.range(of: marker) else { return link }
+        guard link.lowercased().hasSuffix(".svg"), let range = link.range(of: marker) else { return clean(link) }
         // .../wikipedia/en/c/c8/Name.svg -> .../wikipedia/en/thumb/c/c8/Name.svg/250px-Name.svg.png
         let rest = link[range.upperBound...]
         let parts = rest.split(separator: "/", maxSplits: 1)
         guard parts.count == 2, let file = rest.split(separator: "/").last else { return link }
-        return "https://" + marker + parts[0] + "/thumb/" + parts[1] + "/250px-" + file + ".png"
+        return clean("https://" + marker + parts[0] + "/thumb/" + parts[1] + "/250px-" + file + ".png")
+    }
+
+    /// A link with its path encoded one way: OpenLigaDB sends some half
+    /// encoded ("…2013–2019%2C_2026–.svg"), which doesn't load.
+    static func clean(_ link: String) -> String {
+        guard let scheme = link.range(of: "://"),
+              let slash = link[scheme.upperBound...].firstIndex(of: "/") else { return link }
+        let head = link[..<slash], path = String(link[slash...])
+        let plain = path.removingPercentEncoding ?? path
+        return head + (plain.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? path)
     }
 
     private typealias JSON = [String: Any]

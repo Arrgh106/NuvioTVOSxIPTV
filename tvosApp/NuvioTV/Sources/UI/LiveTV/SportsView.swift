@@ -22,6 +22,10 @@ struct SportsView: View {
     @State private var scene: SportsScene?
     /// The game page open (17c).
     @State private var openGame: SportsGameID?
+    /// A sport chip being moved (long press), or the Tables page's league
+    /// chip: the rest of the page holds still.
+    @State private var movingSport: Sport?
+    @State private var movingLeague = false
     /// The focused games' summaries (their goals for the panel).
     @State private var panelExtras: [String: SportsGameExtras] = [:]
     /// Redrawn every 30 s (clocks, time bars, Today).
@@ -52,13 +56,18 @@ struct SportsView: View {
                 .padding(.horizontal, 60)
                 .padding(.top, 30)
                 .focusSection()
+                .disabled(movingLeague)
+            if movingSport != nil {
+                SportsMoveHint().padding(.horizontal, 70)
+            }
+            Group {
             switch page {
             case .myTeams:
                 SportsMyTeamsView(now: tick, onOpen: { openGame = SportsGameID(id: $0.id) },
                                   onFocus: { scene = SportsScene(event: $0) })
                     .focusSection()
             case .tables:
-                SportsTablesView(onFocus: { scene = SportsScene(team: $0) })
+                SportsTablesView(onFocus: { scene = SportsScene(team: $0) }, onMoving: { movingLeague = $0 })
                     .focusSection()
             case .events:
             dayStrip
@@ -83,6 +92,8 @@ struct SportsView: View {
             }
             .frame(maxHeight: .infinity, alignment: .top)
             }
+            }
+            .disabled(movingSport != nil)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .disabled(showsQuickMenu)
@@ -126,6 +137,7 @@ struct SportsView: View {
         return HStack(spacing: 14) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 14) {
+                    Group {
                     SportsChip(title: L10n.string("livetv_sports_my_teams", fallback: "My Teams"), systemImage: "star.fill",
                                selected: page == .myTeams) {
                         page = .myTeams
@@ -146,12 +158,31 @@ struct SportsView: View {
                     SportsChip(title: "🏆 " + L10n.string("livetv_sports_tables", fallback: "Tables"), selected: page == .tables) {
                         page = .tables
                     }
+                    }
+                    // Still while a sport chip moves.
+                    .disabled(movingSport != nil)
                     // Your sports, in your order (Settings → Sports).
-                    ForEach(settings.visibleSports.filter { sports.contains($0) }, id: \.self) { item in
-                        SportsChip(title: item.icon + " " + item.label, selected: page == .events && sport == item) {
+                    let shownSports = settings.visibleSports.filter { sports.contains($0) }
+                    ForEach(shownSports, id: \.self) { item in
+                        SportsChip(title: item.icon + " " + item.label, selected: page == .events && sport == item,
+                                   moving: movingSport == item,
+                                   onLongPress: { movingSport = item },
+                                   onMove: { direction in
+                                       let offset: Int
+                                       switch direction {
+                                       case .left: offset = -1
+                                       case .right: offset = 1
+                                       case .up: offset = -100
+                                       case .down: offset = 100
+                                       @unknown default: offset = 0
+                                       }
+                                       withAnimation(.easeOut(duration: 0.18)) { settings.moveSport(item, by: offset, among: shownSports) }
+                                   },
+                                   onDone: { movingSport = nil }) {
                             page = .events
                             sport = sport == item ? nil : item
                         }
+                        .disabled(movingSport != nil && movingSport != item)
                     }
                 }
                 .padding(.vertical, 14)
@@ -161,10 +192,13 @@ struct SportsView: View {
                                          .init(color: .clear, location: 1)], startPoint: .leading, endPoint: .trailing))
             Spacer(minLength: 12)
             if store.pending > 0 { ProgressView() }
-            SportsChip(systemImage: "arrow.clockwise", selected: false) { store.refresh() }
-                .accessibilityLabel(L10n.string("livetv_refresh", fallback: "Refresh"))
-            SportsChip(systemImage: "gearshape", selected: false) { showsQuickMenu = true }
-                .accessibilityLabel(L10n.string("livetv_sports_quick_menu", fallback: "Sports options"))
+            Group {
+                SportsChip(systemImage: "arrow.clockwise", selected: false) { store.refresh() }
+                    .accessibilityLabel(L10n.string("livetv_refresh", fallback: "Refresh"))
+                SportsChip(systemImage: "gearshape", selected: false) { showsQuickMenu = true }
+                    .accessibilityLabel(L10n.string("livetv_sports_quick_menu", fallback: "Sports options"))
+            }
+            .disabled(movingSport != nil)
         }
     }
 
@@ -656,6 +690,7 @@ struct SportsLeaguesPicker: View {
     @Environment(\.dismiss) private var dismiss
     @State private var open: Set<Sport> = []
     @State private var openAreas: Set<String> = []
+    @State private var showsOrder = false
 
     var body: some View {
         let leagues = SportsCatalog.all.filter(\.hasFeed)
@@ -664,6 +699,34 @@ struct SportsLeaguesPicker: View {
             title: L10n.string("livetv_sports_leagues_title", fallback: "Leagues in All Events"),
             subtitle: L10n.string("livetv_sports_leagues_detail", fallback: "Your region's leagues are on; turn any on or off.")
         ) {
+            // The order of the leagues that are on (also: hold OK on a
+            // league in Tables, then the arrows).
+            let shown = settings.shownLeagues
+            SportsGroupRow(title: L10n.string("livetv_sports_league_order", fallback: "Order"),
+                           subtitle: L10n.string("livetv_sports_league_order_detail", fallback: "The leagues that are on, in your order"),
+                           isOpen: showsOrder, action: { showsOrder.toggle() }) {
+                Image(systemName: "arrow.up.arrow.down").font(.system(size: 24, weight: .bold)).foregroundColor(LiveTVTheme.accent)
+            }
+            if showsOrder {
+                ForEach(Array(shown.enumerated()), id: \.element.id) { index, league in
+                    HStack(spacing: 12) {
+                        HStack(spacing: 14) {
+                            SportsLeagueLogo(league: league, logo: SportsStore.shared.leagueLogos[league.id], size: 40)
+                            SportsRowTitle(title: league.name)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 20)
+                        SportsMoveButton(systemImage: "chevron.up", enabled: index > 0) {
+                            settings.moveLeague(league.id, to: index - 1, among: shown)
+                        }
+                        SportsMoveButton(systemImage: "chevron.down", enabled: index < shown.count - 1) {
+                            settings.moveLeague(league.id, to: index + 1, among: shown)
+                        }
+                    }
+                    .padding(.leading, 40)
+                    .focusSection()
+                }
+            }
             ForEach(sports, id: \.self) { sport in
                 let list = leagues.filter { $0.sport == sport }
                 SportsGroupRow(title: sport.label, subtitle: count(list), isOpen: open.contains(sport),
@@ -780,29 +843,82 @@ struct SportsChip: View {
     var systemImage: String? = nil
     let selected: Bool
     var small = false
+    var moving = false
+    var onLongPress: (() -> Void)? = nil
+    var onMove: (MoveCommandDirection) -> Void = { _ in }
+    var onDone: () -> Void = {}
     let action: () -> Void
-    @FocusState private var focused: Bool
 
     var body: some View {
-        Button(action: action) {
+        SportsChipBody(selected: selected, moving: moving, height: small ? 48 : 56,
+                       horizontalPadding: title == nil ? 18 : 24, action: action,
+                       onLongPress: onLongPress, onMove: onMove, onDone: onDone) { _ in
             HStack(spacing: 8) {
                 if let systemImage { Image(systemName: systemImage).font(.system(size: small ? 18 : 20, weight: .semibold)) }
                 if let title { Text(title).font(.system(size: small ? 20 : 22, weight: selected ? .bold : .semibold)) }
             }
             .lineLimit(1)
-            .foregroundColor(focused ? .black : (selected ? LiveTVTheme.accent : .white.opacity(0.9)))
-            .padding(.horizontal, title == nil ? 18 : 24)
-            .frame(height: small ? 48 : 56)
-            .background(
-                Capsule().fill(focused ? Color.white : (selected ? Color.white.opacity(0.24) : Color.white.opacity(0.1))))
-            .overlay(Capsule().strokeBorder(Color.white.opacity(focused ? 0 : 0.14), lineWidth: 1))
-            .shadow(color: .black.opacity(focused ? 0.35 : 0), radius: 10, y: 4)
+        }
+    }
+}
+
+/// Nuvio's pill for the Sports page (glass when idle, white when focused,
+/// no system lift), and moving it: a long press starts (an accent edge,
+/// ◀ ▶ beside it), the arrows move it, Menu or OK ends it.
+struct SportsChipBody<Label: View>: View {
+    let selected: Bool
+    var moving = false
+    var height: CGFloat = 56
+    var horizontalPadding: CGFloat = 20
+    let action: () -> Void
+    var onLongPress: (() -> Void)? = nil
+    var onMove: (MoveCommandDirection) -> Void = { _ in }
+    var onDone: () -> Void = {}
+    @ViewBuilder let label: (Bool) -> Label
+    @FocusState private var focused: Bool
+    /// When the long press fired: the press's own release isn't a tap.
+    @State private var longPressAt = Date.distantPast
+
+    var body: some View {
+        Button {
+            if moving { onDone(); return }
+            guard Date().timeIntervalSince(longPressAt) > 0.8 else { return }
+            action()
+        } label: {
+            label(focused)
+                .foregroundColor(focused ? .black : (selected ? LiveTVTheme.accent : .white.opacity(0.9)))
+                .padding(.horizontal, horizontalPadding)
+                .frame(height: height)
+                .background(Capsule().fill(focused ? Color.white : (selected ? Color.white.opacity(0.24) : Color.white.opacity(0.1))))
+                .overlay(Capsule().strokeBorder(moving ? LiveTVTheme.accent : Color.white.opacity(focused ? 0 : 0.14),
+                                                lineWidth: moving ? 4 : 1))
+                .overlay(alignment: .leading) {
+                    if moving {
+                        Image(systemName: "arrowtriangle.left.fill").font(.system(size: 14, weight: .bold))
+                            .foregroundColor(LiveTVTheme.accent).offset(x: -20)
+                    }
+                }
+                .overlay(alignment: .trailing) {
+                    if moving {
+                        Image(systemName: "arrowtriangle.right.fill").font(.system(size: 14, weight: .bold))
+                            .foregroundColor(LiveTVTheme.accent).offset(x: 20)
+                    }
+                }
+                .shadow(color: .black.opacity(focused ? 0.35 : 0), radius: 10, y: 4)
         }
         .buttonStyle(PosterCardButtonStyle())
         .focused($focused)
         .focusEffectDisabledIfAvailable()
-        .scaleEffect(focused ? 1.06 : 1)
+        .simultaneousGesture(LongPressGesture(minimumDuration: 0.6).onEnded { _ in
+            guard let onLongPress, !moving else { return }
+            longPressAt = Date()
+            onLongPress()
+        })
+        .onMoveCommand(perform: moving ? onMove : nil)
+        .onExitCommand(perform: moving ? onDone : nil)
+        .scaleEffect(focused ? (moving ? 1.1 : 1.06) : 1)
         .animation(.easeOut(duration: 0.14), value: focused)
+        .animation(.easeOut(duration: 0.14), value: moving)
     }
 }
 
@@ -885,7 +1001,11 @@ struct SportsLeagueLogo: View {
     var body: some View {
         Group {
             if let url = ((logo?.isEmpty == false ? logo : nil) ?? league.logo).flatMap(URL.init(string:)) {
-                SportsImage(url: url) { badge }
+                ZStack {
+                    Circle().fill(Color(white: 0.13))
+                    SportsImage(url: url) { badge }
+                        .padding(size * 0.15)
+                }
             } else {
                 badge
             }

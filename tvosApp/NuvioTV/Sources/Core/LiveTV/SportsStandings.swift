@@ -53,6 +53,21 @@ struct SportsStandings: Sendable {
         return SportsStandings(leagueId: leagueId, kind: kind, columns: columns, groups: mine.isEmpty ? groups : mine)
     }
 
+    /// A line's identity on screen: competition, group and team (ESPN
+    /// gives a club one number in every competition, OpenLigaDB its own).
+    static func rowKey(league: String, group: String, team: String) -> String {
+        league + "|" + group + "|" + team
+    }
+
+    /// The group's name worth showing over a table that is one group: a
+    /// phase ("League Phase"), not the season's name ("2026-27 German
+    /// Bundesliga") or the league's own.
+    static func phaseName(_ group: String, league: String) -> String? {
+        guard group != league, !group.contains(league),
+              group.range(of: #"\b(19|20)\d\d\b"#, options: .regularExpression) == nil else { return nil }
+        return group
+    }
+
     /// A team's group and row.
     func find(_ teamID: String) -> (group: SportsStandingsGroup, row: SportsStandingsRow)? {
         for group in groups {

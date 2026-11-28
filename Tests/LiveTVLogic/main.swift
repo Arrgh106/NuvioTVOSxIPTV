@@ -1214,5 +1214,25 @@ let logoGround = #"{"entities":{"Q7":{"claims":{"P18":[{"mainsnak":{"datavalue":
 check(SportsVenues.groundImage(Data(logoGround.utf8), item: "Q7") == nil, "venues: a drawing on Wikidata is not taken either")
 check(SportsOdds.line(2.5).count == 3 && SportsOdds.line(48).count == 2, "odds: the over/under line, one decimal when it has one")
 
+// Round 11: table lines apart per competition, league order, logo links (17d)
+check(SportsStandings.rowKey(league: "soccer/eng.1", group: "Premier League", team: "364")
+      != SportsStandings.rowKey(league: "soccer/uefa.champions", group: "League Phase", team: "364"),
+      "tables: Liverpool's line in the Premier League is not its line in the Champions League")
+check(SportsStandings.rowKey(league: "soccer/ger.1", group: "x", team: "126")
+      != SportsStandings.rowKey(league: "openligadb/bl3", group: "x", team: "126"), "tables: ESPN's and OpenLigaDB's numbers never meet")
+check(SportsStandings.phaseName("League Phase", league: "Champions League") == "League Phase"
+      && SportsStandings.phaseName("2026-27 German Bundesliga", league: "Bundesliga") == nil
+      && SportsStandings.phaseName("3. Liga", league: "3. Liga") == nil, "tables: a phase's name, not a season's")
+let leagueA = SportsCatalog.all[0], leagueB = SportsCatalog.all[1], leagueC = SportsCatalog.all[2]
+check(SportsCatalog.ordered([leagueA, leagueB, leagueC], custom: [leagueC.id]).map(\.id) == [leagueC.id, leagueA.id, leagueB.id],
+      "leagues: yours first, the rest as they came")
+check(SportsCatalog.movingLeague("c", to: 0, among: ["a", "b", "c"]) == ["c", "a", "b"]
+      && SportsCatalog.movingLeague("a", to: 9, among: ["a", "b", "c"]) == ["b", "c", "a"], "leagues: moved to the front, to the end")
+let fortuna = SportsOpenLiga.logo("https://upload.wikimedia.org/wikipedia/commons/thumb/d/d0/SC_Fortuna_Koeln_Logo_2013–2019%2C_2026–.svg/250px-SC_Fortuna_Koeln_Logo_2013–2019%2C_2026–.svg.png")
+check(fortuna?.contains("–") == false && fortuna?.contains("2013%E2%80%932019") == true && fortuna.flatMap(URL.init(string:)) != nil,
+      "logos: a half-encoded link encoded one way")
+check(SportsOpenLiga.logo("https://upload.wikimedia.org/wikipedia/commons/c/c0/Rot-Weiss_Essen.png")
+      == "https://upload.wikimedia.org/wikipedia/commons/c/c0/Rot-Weiss_Essen.png", "logos: a clean link stays as it is")
+
 print("\(passed) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)

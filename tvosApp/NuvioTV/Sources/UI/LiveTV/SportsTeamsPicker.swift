@@ -256,7 +256,7 @@ private struct SportsSportRow: View {
     }
 }
 
-private struct SportsMoveButton: View {
+struct SportsMoveButton: View {
     let systemImage: String
     let enabled: Bool
     let action: () -> Void

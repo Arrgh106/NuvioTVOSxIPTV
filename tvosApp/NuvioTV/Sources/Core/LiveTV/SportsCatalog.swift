@@ -170,6 +170,25 @@ enum SportsCatalog {
         return (mine + sportsOrder(region: region)).filter { seen.insert($0).inserted }
     }
 
+    /// Leagues in your order (moved ones first, as you left them), the
+    /// rest as they came.
+    static func ordered(_ leagues: [League], custom: [String]) -> [League] {
+        let rank = Dictionary(custom.enumerated().map { ($0.element, $0.offset) }, uniquingKeysWith: { first, _ in first })
+        return leagues.enumerated().sorted {
+            (rank[$0.element.id] ?? Int.max, $0.offset) < (rank[$1.element.id] ?? Int.max, $1.offset)
+        }.map(\.element)
+    }
+
+    /// The order with the league `id` moved to `index` among `shown` (the
+    /// leagues listed), kept as the whole list of ids.
+    static func movingLeague(_ id: String, to index: Int, among shown: [String]) -> [String] {
+        guard let from = shown.firstIndex(of: id) else { return shown }
+        var list = shown
+        list.remove(at: from)
+        list.insert(id, at: min(max(index, 0), list.count))
+        return list
+    }
+
     /// The order with `sport` moved `offset` places among `shown` (the
     /// sports listed), saved as the whole list.
     static func moving(_ sport: Sport, by offset: Int, among shown: [Sport], order: [Sport]) -> [String] {
