@@ -561,12 +561,15 @@ final class SportsStore: ObservableObject {
             // The season in one request: games and goals.
             let key = league.id + "|S\(SportsOpenLiga.season(Date()))"
             if boards[key] == nil, let data = await Self.fetchBoard(league, key: key) { store(league, key: key, data: data) }
-            // API-Football's top scorer and assists (with photos) when you
-            // have a key; else the season's goals as OpenLigaDB has them.
-            let fromAPI = await SportsAPIFootballStore.shared.leaders(team: team.fullName.isEmpty ? team.name : team.fullName,
-                                                                     league: league)
-            teamLeaders[team.key] = fromAPI.isEmpty
-                ? SportsTeams.openLigaScorers(team: team.name, goals: Array(openLigaGoals.values)) : fromAPI
+            // The season's top scorer as OpenLigaDB has it; his photo from
+            // the club's squad on API-Football when you have a key.
+            var scorers = SportsTeams.openLigaScorers(team: team.name, goals: Array(openLigaGoals.values))
+            let photos = await SportsAPIFootballStore.shared.photos(team: team.fullName.isEmpty ? team.name : team.fullName,
+                                                                   league: league)
+            for index in scorers.indices {
+                if let key = SportsTeams.scorerKey(scorers[index].name), let photo = photos[key] { scorers[index].headshot = photo }
+            }
+            teamLeaders[team.key] = scorers
             if boards[key] != nil { teamAt[team.key] = Date() }
             return
         }

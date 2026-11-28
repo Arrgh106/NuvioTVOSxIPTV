@@ -3,9 +3,14 @@ import Foundation
 /// Fork (Live TV step 17h): API-Football (api-sports.io) with your own
 /// free key, for what ESPN doesn't carry (the 3. Liga): a game's events
 /// (goals with assists, cards, substitutions), its line-ups with the
-/// players' places, its stats, its referee and venue, the teams' top
-/// scorers and assists with their photos. Every answer optional; the key
-/// is yours (Keychain), never in the app.
+/// players' places, its stats, its referee and venue, and the players'
+/// photos. Every answer optional; the key is yours (Keychain), never in
+/// the app.
+///
+/// The free plan answers nothing that names the current season (checked
+/// November 2026: "try from 2022 to 2024"), but a day's games, one game by
+/// its id, a club found by name and its squad do: so only those are asked
+/// (top scorers stay OpenLigaDB's).
 enum SportsAPIFootball {
     private typealias JSON = [String: Any]
 
@@ -16,10 +21,21 @@ enum SportsAPIFootball {
         "openligadb/bl3": 80, "soccer/ger.1": 78, "soccer/ger.2": 79,
     ]
 
-    /// A competition's games of a day (UTC).
-    static func fixturesURL(league: Int, season: Int, day: String) -> URL? {
-        URL(string: "\(base)/fixtures?league=\(league)&season=\(season)&date=\(day)&timezone=UTC")
+    /// Every game of a day (UTC), all competitions in one answer (the free
+    /// plan's way: no season named).
+    static func fixturesURL(day: String) -> URL? {
+        URL(string: "\(base)/fixtures?date=\(day)&timezone=UTC")
     }
+
+    /// Clubs by name.
+    static func teamSearchURL(_ name: String) -> URL? {
+        var parts = URLComponents(string: base + "/teams")
+        parts?.queryItems = [URLQueryItem(name: "search", value: name)]
+        return parts?.url
+    }
+
+    /// A club's players (names, numbers, photos).
+    static func squadURL(team: Int) -> URL? { URL(string: "\(base)/players/squads?team=\(team)") }
 
     /// One game with its events, line-ups, stats and players (one request).
     static func fixtureURL(id: Int) -> URL? { URL(string: "\(base)/fixtures?id=\(id)") }
@@ -64,6 +80,7 @@ enum SportsAPIFootball {
 
     struct Fixture: Hashable, Sendable {
         let id: Int
+        var leagueID: Int = 0
         let homeID: Int
         let awayID: Int
         let home: String
@@ -71,15 +88,45 @@ enum SportsAPIFootball {
         let kickoff: Date
     }
 
-    static func parseFixtures(_ data: Data) -> [Fixture] {
+    /// The games of a day; only one competition's when `league` is given.
+    static func parseFixtures(_ data: Data, league: Int? = nil) -> [Fixture] {
         list(root(data)?["response"]).compactMap { item in
+            let leagueID = int(object(item["league"])?["id"]) ?? 0
+            if let league, leagueID != league { return nil }
             let fixture = object(item["fixture"]), teams = object(item["teams"])
             let home = object(teams?["home"]), away = object(teams?["away"])
             guard let id = int(fixture?["id"]), let homeID = int(home?["id"]), let awayID = int(away?["id"]),
                   let homeName = home?["name"] as? String, let awayName = away?["name"] as? String,
                   let date = (fixture?["date"] as? String).flatMap(parseDate) else { return nil }
-            return Fixture(id: id, homeID: homeID, awayID: awayID, home: homeName, away: awayName, kickoff: date)
+            return Fixture(id: id, leagueID: leagueID, homeID: homeID, awayID: awayID, home: homeName, away: awayName, kickoff: date)
         }
+    }
+
+    /// The club among the ones found whose name fits best (a second team
+    /// never for the first).
+    static func team(_ data: Data, named name: String) -> Int? {
+        var best: (id: Int, score: Double)?
+        for item in list(root(data)?["response"]) {
+            let team = object(item["team"])
+            guard let id = int(team?["id"]), let found = team?["name"] as? String else { continue }
+            let score = nameScore(found, name)
+            if score >= 0.6, score > (best?.score ?? 0) { best = (id, score) }
+        }
+        return best?.id
+    }
+
+    /// A squad's photos by player (his surname and first initial, as
+    /// `SportsTeams.scorerKey` reads names).
+    static func squadPhotos(_ data: Data) -> [String: String] {
+        var out: [String: String] = [:]
+        for team in list(root(data)?["response"]) {
+            for player in list(team["players"]) {
+                guard let name = player["name"] as? String, let photo = player["photo"] as? String,
+                      let key = SportsTeams.scorerKey(name) else { continue }
+                out[key] = photo
+            }
+        }
+        return out
     }
 
     private static func parseDate(_ text: String) -> Date? {

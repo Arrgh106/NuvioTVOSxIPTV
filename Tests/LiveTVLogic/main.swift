@@ -1289,5 +1289,16 @@ let afTop = #"{"response":[{"player":{"id":5,"name":"L. Lobinger","photo":"https
 check(SportsAPIFootball.leader(Data(afTop.utf8), team: "Rot-Weiss Essen", category: "Goals")?.name == "S. Telalovic"
       && SportsAPIFootball.leader(Data(afTop.utf8), team: "Rot-Weiss Essen", category: "Assists")?.value == "1", "api-football: the team's top scorer and assists")
 
+// Round 13: API-Football's free plan (a day's games, a club, its squad)
+let afDay = #"{"response":[{"fixture":{"id":7,"date":"2026-11-28T13:00:00+00:00"},"league":{"id":80},"teams":{"home":{"id":1,"name":"Rot-Weiß Essen"},"away":{"id":2,"name":"Hoffenheim II"}}},{"fixture":{"id":8,"date":"2026-11-28T13:00:00+00:00"},"league":{"id":79},"teams":{"home":{"id":3,"name":"Hertha BSC"},"away":{"id":4,"name":"Karlsruher SC"}}}]}"#
+check(SportsAPIFootball.parseFixtures(Data(afDay.utf8), league: 80).map(\.id) == [7] && SportsAPIFootball.parseFixtures(Data(afDay.utf8)).count == 2,
+      "api-football: a day's games, one competition's")
+let afTeams = #"{"response":[{"team":{"id":20,"name":"Hoffenheim II"}},{"team":{"id":21,"name":"1899 Hoffenheim"}}]}"#
+check(SportsAPIFootball.team(Data(afTeams.utf8), named: "TSG 1899 Hoffenheim") == 21
+      && SportsAPIFootball.team(Data(afTeams.utf8), named: "TSG 1899 Hoffenheim II") == 20, "api-football: the club, not its second team")
+let afSquad = #"{"response":[{"players":[{"name":"J. Potočnik","photo":"https://media.api-sports.io/football/players/9.png"}]}]}"#
+check(SportsAPIFootball.squadPhotos(Data(afSquad.utf8))[SportsTeams.scorerKey("Jaka Cuber Potocnik") ?? ""] != nil,
+      "api-football: a scorer's photo from his squad")
+
 print("\(passed) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)

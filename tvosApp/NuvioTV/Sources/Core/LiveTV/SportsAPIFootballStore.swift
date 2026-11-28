@@ -26,6 +26,7 @@ final class SportsAPIFootballStore: ObservableObject {
 
     private init() {
         hasKey = !Self.readKey().isEmpty
+        Self.dropOldFiles()
         let saved = UserDefaults.standard.dictionary(forKey: Self.remainingKey)
         if let day = saved?["day"] as? String, day == Self.today, let left = saved?["left"] as? Int { remaining = left }
     }
@@ -89,13 +90,14 @@ final class SportsAPIFootballStore: ObservableObject {
     func detail(for event: SportsEvent, league: League) async -> SportsAPIFootball.Detail? {
         guard hasKey, let leagueID = SportsAPIFootball.leagueIDs[league.id],
               let home = event.home, let away = event.away else { return nil }
-        let season = SportsOpenLiga.season(event.start)
         let day = Self.day(event.start)
-        guard let listURL = SportsAPIFootball.fixturesURL(league: leagueID, season: season, day: day),
-              let list = await cached(listURL, maxAge: event.state == .post ? 30 * 86400 : 6 * 3600),
+        // One request a day for every competition (kept): its games only.
+        let dayOver = Date().timeIntervalSince(event.start) > 36 * 3600
+        guard let listURL = SportsAPIFootball.fixturesURL(day: day),
+              let list = await cached(listURL, maxAge: dayOver ? 30 * 86400 : 6 * 3600),
               let found = SportsAPIFootball.match(home: home.team.fullName.isEmpty ? home.team.name : home.team.fullName,
                                                   away: away.team.fullName.isEmpty ? away.team.name : away.team.fullName,
-                                                  kickoff: event.start, in: SportsAPIFootball.parseFixtures(list)),
+                                                  kickoff: event.start, in: SportsAPIFootball.parseFixtures(list, league: leagueID)),
               let url = SportsAPIFootball.fixtureURL(id: found.fixture.id) else { return nil }
         let maxAge: TimeInterval
         switch event.state {
@@ -107,18 +109,16 @@ final class SportsAPIFootballStore: ObservableObject {
         return SportsAPIFootball.parseDetail(data, swapped: found.swapped, ourHome: home, ourAway: away)
     }
 
-    /// A team's top scorer and top assists in its competition.
-    func leaders(team: String, league: League) async -> [SportsTeamLeader] {
-        guard hasKey, let leagueID = SportsAPIFootball.leagueIDs[league.id] else { return [] }
-        let season = SportsOpenLiga.season(Date())
-        var out: [SportsTeamLeader] = []
-        for (kind, category) in [("topscorers", "Goals"), ("topassists", "Assists")] {
-            guard let url = SportsAPIFootball.topURL(kind, league: leagueID, season: season),
-                  let data = await cached(url, maxAge: 12 * 3600),
-                  let leader = SportsAPIFootball.leader(data, team: team, category: category) else { continue }
-            out.append(leader)
-        }
-        return out
+    /// A club's players' photos (by surname and initial): the club found
+    /// by name once (kept a month), its squad kept a week.
+    func photos(team: String, league: League) async -> [String: String] {
+        guard hasKey, SportsAPIFootball.leagueIDs[league.id] != nil,
+              let searchURL = SportsAPIFootball.teamSearchURL(team),
+              let found = await cached(searchURL, maxAge: 30 * 86400),
+              let id = SportsAPIFootball.team(found, named: team),
+              let squadURL = SportsAPIFootball.squadURL(team: id),
+              let squad = await cached(squadURL, maxAge: 7 * 86400) else { return [:] }
+        return SportsAPIFootball.squadPhotos(squad)
     }
 
     // MARK: Asking, sparingly
@@ -181,6 +181,18 @@ final class SportsAPIFootballStore: ObservableObject {
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd"
         return formatter.string(from: date)
+    }
+
+    /// Answers older than a month go (a day's games are a megabyte).
+    private static func dropOldFiles() {
+        guard let folder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("livetv-apifootball", isDirectory: true),
+              let files = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])
+        else { return }
+        for file in files {
+            let date = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+            if Date().timeIntervalSince(date) > 31 * 86400 { try? FileManager.default.removeItem(at: file) }
+        }
     }
 
     private static func cacheFile(_ url: URL) -> URL? {
