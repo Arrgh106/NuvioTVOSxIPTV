@@ -152,9 +152,12 @@ struct SportsGamePage: View {
                 .focusSection()
                 .frame(maxWidth: .infinity)
                 if let extras {
-                    tabContent(list.contains(tab) ? tab : list[0], event: event, league: league, extras: extras)
-                        .frame(maxWidth: 1400)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    GeometryReader { box in
+                        tabContent(list.contains(tab) ? tab : list[0], event: event, league: league, extras: extras,
+                                   height: box.size.height)
+                            .frame(maxWidth: 1400)
+                            .frame(width: box.size.width, height: box.size.height, alignment: .top)
+                    }
                 }
             }
         }
@@ -184,12 +187,12 @@ struct SportsGamePage: View {
     // MARK: Tabs
 
     @ViewBuilder
-    private func tabContent(_ tab: Tab, event: SportsEvent, league: League, extras: SportsGameExtras) -> some View {
+    private func tabContent(_ tab: Tab, event: SportsEvent, league: League, extras: SportsGameExtras, height: CGFloat) -> some View {
         switch tab {
         case .overview: overview(event, league: league, extras: extras)
         case .stats: stats(event, league: league, extras: extras)
         case .leaders: leaders(event, extras: extras)
-        case .lineups: SportsLineupView(lineups: extras.lineups, event: event, league: league)
+        case .lineups: SportsLineupView(lineups: extras.lineups, event: event, league: league, height: height)
         case .table: table(event, league: league, extras: extras)
         case .form: form(event, extras: extras)
         case .info: info(event, extras: extras)
@@ -329,24 +332,25 @@ struct SportsGamePage: View {
     private func leaders(_ event: SportsEvent, extras: SportsGameExtras) -> some View {
         LazyVGrid(columns: [GridItem(.flexible(), spacing: 30), GridItem(.flexible(), spacing: 30)], alignment: .leading, spacing: 18) {
             ForEach(Array(extras.performers.prefix(10).enumerated()), id: \.offset) { _, person in
+                let home = person.teamId == event.home?.team.id
+                let team = (home ? event.home : event.away)?.team
                 HStack(spacing: 16) {
-                    ZStack {
-                        Circle().fill(Color.white.opacity(0.12))
-                        Image(systemName: "person.fill").font(.system(size: 26)).foregroundColor(.white.opacity(0.35))
-                        if let url = person.photo.flatMap(URL.init(string:)) {
-                            SportsImage(url: url, fill: true) { Color.clear }
-                        }
-                    }
-                    .frame(width: 70, height: 70)
-                    .clipShape(Circle())
-                    .overlay(Circle().strokeBorder(person.teamId == event.home?.team.id ? teamColor(event, home: true)
-                                                   : teamColor(event, home: false), lineWidth: 3))
+                    SportsPlayerPhoto(
+                        leader: SportsTeamLeader(category: person.category, name: person.name, value: person.line, headshot: person.photo),
+                        color: teamColor(event, home: home),
+                        team: team.map { $0.fullName.isEmpty ? $0.name : $0.fullName }, size: 70)
+                        .overlay(Circle().strokeBorder(teamColor(event, home: home), lineWidth: 3))
                     VStack(alignment: .leading, spacing: 3) {
                         Text(person.category).font(.system(size: 16, weight: .bold)).foregroundColor(.white.opacity(0.55))
                         Text([person.name, person.position].compactMap { $0 }.joined(separator: " · "))
                             .font(.system(size: 21, weight: .bold)).lineLimit(1)
-                        Text(person.line).font(.system(size: 19)).foregroundColor(.white.opacity(0.8)).lineLimit(1)
                     }
+                    Spacer(minLength: 10)
+                    Text(person.line)
+                        .font(.system(size: person.line.count > 6 ? 19 : 28, weight: .heavy))
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
                 }
             }
         }
@@ -478,8 +482,7 @@ struct SportsGamePage: View {
             let parts = sides.map { "\($0.team.name) " + SportsOdds.text($0.home ? odds.home : odds.away, us: us) }
             let draw = odds.draw.map { [L10n.string("livetv_sports_draw", fallback: "Draw") + " " + SportsOdds.text($0, us: us)] } ?? []
             lines.append(("chart.bar", L10n.string("livetv_sports_odds_title", fallback: "Odds"),
-                          (parts.count == 2 ? [parts[0]] + draw + [parts[1]] : parts).joined(separator: " · ")
-                              + (odds.provider.map { " (\($0))" } ?? "")))
+                          (parts.count == 2 ? [parts[0]] + draw + [parts[1]] : parts).joined(separator: " · ")))
         }
         if settings.showsBroadcasts, !event.broadcasts.isEmpty {
             lines.append(("tv", L10n.string("livetv_sports_tv", fallback: "TV"), event.broadcasts.joined(separator: ", ")))

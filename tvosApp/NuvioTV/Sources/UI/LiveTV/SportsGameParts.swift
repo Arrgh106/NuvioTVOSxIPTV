@@ -17,7 +17,7 @@ struct SportsTimeline: View {
 
     var body: some View {
         let leftHome = league.sport.homeFirst
-        let periods = Array(Set(moments.map(\.period))).sorted()
+        let sections = SportsMoments.sections(moments)
         ScrollView(.vertical, showsIndicators: false) {
             LazyVStack(spacing: 6) {
                 HStack {
@@ -26,27 +26,30 @@ struct SportsTimeline: View {
                     if let right = leftHome ? event.away : event.home { SportsTeamLogo(team: right.team, size: 40) }
                 }
                 .padding(.horizontal, 24)
-                ForEach(periods, id: \.self) { period in
-                    let list = moments.filter { $0.period == period }
-                    if periods.count > 1 || period > 0 {
-                        SportsPeriodHeader(title: SportsTimeline.periodTitle(league.sport, period),
-                                           score: list.last(where: { $0.score != nil })?.score.map { leftHome ? $0 : Self.flip($0) })
+                ForEach(sections, id: \.period) { section in
+                    if sections.count > 1 || section.period > 0 {
+                        SportsPeriodHeader(title: SportsTimeline.periodTitle(league.sport, section.period),
+                                           score: section.items.last(where: { $0.moment.score != nil })?.moment.score
+                                               .map { leftHome ? $0 : Self.flip($0) })
                     }
-                    ForEach(Array(list.enumerated()), id: \.offset) { _, moment in
-                        SportsMomentRow(moment: moment, leftHome: leftHome, color: color(moment.home))
+                    // Each moment's own number in the whole game (a section's
+                    // own count would repeat from one half to the next).
+                    ForEach(section.items, id: \.index) { item in
+                        SportsMomentRow(moment: item.moment, leftHome: leftHome, color: argb(item.moment.home))
                     }
                 }
             }
             .padding(.vertical, 18)
             .padding(.horizontal, 10)
         }
+        .frame(maxHeight: .infinity, alignment: .top)
         .modifier(LiveTVGlass(shape: RoundedRectangle(cornerRadius: 28, style: .continuous)))
         .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
     }
 
-    private func color(_ home: Bool?) -> Color {
+    private func argb(_ home: Bool?) -> UInt32 {
         let side = home == true ? event.home : (home == false ? event.away : nil)
-        return side?.team.color.map { Color(sportsARGB: $0) } ?? .white.opacity(0.4)
+        return side?.team.color ?? 0xFF5A5F6B
     }
 
     /// "1–2" read the other way round ("2–1").
@@ -103,7 +106,8 @@ private struct SportsPeriodHeader: View {
 private struct SportsMomentRow: View {
     let moment: SportsMoment
     let leftHome: Bool
-    let color: Color
+    /// The team's colour (0xAARRGGBB): the minute's capsule.
+    let color: UInt32
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -118,8 +122,10 @@ private struct SportsMomentRow: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
                     .frame(width: 86, height: 34)
-                    .background(Capsule().fill(color.opacity(0.85)))
-                    .foregroundColor(.white)
+                    // Dark text on a light colour (Cologne's white).
+                    .background(Capsule().fill(Color(sportsARGB: color)))
+                    .overlay(Capsule().strokeBorder(Color.black.opacity(SportsColors.isLight(color) ? 0.35 : 0), lineWidth: 1))
+                    .foregroundColor(SportsColors.isLight(color) ? .black : .white)
                     .padding(.horizontal, 16)
                 Group { if !onLeft { content(alignRight: false) } else { Spacer(minLength: 0) } }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -258,6 +264,12 @@ struct SportsMomentsSummary: View {
         let key = moments.filter { $0.isGoal || $0.kind == .red || $0.kind == .yellowRed || $0.kind == .penaltyMiss || $0.kind == .score }
         let shown = Array(key.suffix(limit))
         VStack(alignment: .leading, spacing: 8) {
+            // The newest show; how many earlier ones don't.
+            if key.count > shown.count {
+                Text(L10n.format("livetv_sports_more_before_format", fallback: "+%d earlier", key.count - shown.count))
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundColor(.white.opacity(0.5))
+            }
             ForEach(Array(shown.enumerated()), id: \.offset) { _, moment in
                 HStack(spacing: 10) {
                     if let side = moment.home == true ? event.home : (moment.home == false ? event.away : nil) {
@@ -302,21 +314,20 @@ struct SportsOddsView: View {
                         Text(SportsOdds.text(item.1, us: us))
                             .font(.system(size: compact ? 19 : 24, weight: .heavy))
                             .monospacedDigit()
+                            .lineLimit(1)
+                            .fixedSize()
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, compact ? 5 : 8)
                     .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.1)))
                 }
                 if let total = odds.overUnder {
-                    Text(L10n.format("livetv_sports_over_under_format", fallback: "O/U %@", SportsTeams.format(total)))
+                    Text(L10n.format("livetv_sports_over_under_format", fallback: "O/U %@", SportsOdds.line(total)))
+                        .lineLimit(1)
+                        .fixedSize()
                         .font(.system(size: compact ? 17 : 20, weight: .bold))
                         .foregroundColor(.white.opacity(0.75))
                 }
-            }
-            if let provider = odds.provider {
-                Text(L10n.format("livetv_sports_odds_by_format", fallback: "Odds: %@", provider))
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundColor(.white.opacity(0.45))
             }
         }
     }
@@ -384,6 +395,8 @@ struct SportsLineupView: View {
     let lineups: [SportsLineup]
     let event: SportsEvent
     let league: League
+    /// The room the tab has (the pitch fits in it).
+    var height: CGFloat = 430
 
     var body: some View {
         let ordered = orderedLineups
@@ -392,9 +405,9 @@ struct SportsLineupView: View {
             HStack(alignment: .top, spacing: 24) {
                 bench(ordered[0], alignRight: false)
                 SportsField(left: layouts[0] ?? [], right: layouts[1] ?? [],
-                            leftColor: color(ordered[0]), rightColor: color(ordered[1]),
+                            leftColor: kits(ordered).left, rightColor: kits(ordered).right,
                             leftTitle: title(ordered[0]), rightTitle: title(ordered[1]), sport: league.sport)
-                    .frame(width: 1060, height: 420)
+                    .frame(width: 1060, height: max(min(height - 8, 430), 280))
                 bench(ordered[1], alignRight: true)
             }
             .frame(maxWidth: .infinity)
@@ -431,8 +444,17 @@ struct SportsLineupView: View {
         event.sides.first { $0.team.id == lineup.teamId }
     }
 
-    private func color(_ lineup: SportsLineup) -> Color {
-        Color(sportsARGB: side(lineup)?.team.color ?? 0xFF555A66)
+    /// Each team's kit colour; the second team's other colour when both
+    /// look alike.
+    private func kits(_ ordered: [SportsLineup]) -> (left: UInt32, right: UInt32) {
+        let left = side(ordered[0])?.team.color ?? 0xFF555A66
+        let rightTeam = side(ordered[1])?.team
+        var right = rightTeam?.color ?? 0xFF8A8F9B
+        if SportsColors.distance(left, right) < 90 {
+            right = rightTeam?.altColor.flatMap { SportsColors.distance(left, $0) >= 90 ? $0 : nil }
+                ?? (SportsColors.isLight(left) ? 0xFF1C1F26 : 0xFFF2F2F2)
+        }
+        return (left, right)
     }
 
     private func title(_ lineup: SportsLineup) -> String {
@@ -469,8 +491,8 @@ struct SportsLineupView: View {
 private struct SportsField: View {
     let left: [[SportsLineupPlayer]]
     let right: [[SportsLineupPlayer]]
-    let leftColor: Color
-    let rightColor: Color
+    let leftColor: UInt32
+    let rightColor: UInt32
     let leftTitle: String
     let rightTitle: String
     let sport: Sport
@@ -570,15 +592,15 @@ private struct SportsField: View {
 /// what he did (goals, a card, the minute he went off).
 private struct SportsFieldPlayer: View {
     let player: SportsLineupPlayer
-    let color: Color
+    let color: UInt32
 
     var body: some View {
-        VStack(spacing: 3) {
+        let light = SportsColors.isLight(color)
+        VStack(spacing: 5) {
             ZStack {
-                Circle().fill(color)
-                Circle().strokeBorder(Color.white.opacity(0.85), lineWidth: 2)
-                Text(player.jersey ?? "").font(.system(size: 17, weight: .heavy)).foregroundColor(.white)
-                    .shadow(color: .black.opacity(0.6), radius: 1)
+                Circle().fill(Color(sportsARGB: color))
+                Circle().strokeBorder(light ? Color.black.opacity(0.55) : Color.white.opacity(0.85), lineWidth: 2)
+                Text(player.jersey ?? "").font(.system(size: 17, weight: .heavy)).foregroundColor(light ? .black : .white)
             }
             .frame(width: 44, height: 44)
             .overlay(alignment: .topTrailing) {
@@ -599,7 +621,8 @@ private struct SportsFieldPlayer: View {
                         .offset(x: -6, y: -6)
                 }
             }
-            .overlay(alignment: .bottomTrailing) {
+            // Beside the disc, clear of the name below.
+            .overlay(alignment: .trailing) {
                 if let minute = player.subbedOff {
                     HStack(spacing: 1) {
                         Image(systemName: "arrow.down").font(.system(size: 10, weight: .heavy))
@@ -608,7 +631,8 @@ private struct SportsFieldPlayer: View {
                     .foregroundColor(.white)
                     .padding(.horizontal, 4).padding(.vertical, 1)
                     .background(Capsule().fill(Color(red: 0.85, green: 0.25, blue: 0.3)))
-                    .offset(x: 18, y: 6)
+                    .fixedSize()
+                    .offset(x: 44, y: 8)
                 }
             }
             Text(Self.lastName(player.shortName))

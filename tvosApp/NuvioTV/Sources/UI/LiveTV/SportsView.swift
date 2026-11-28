@@ -155,9 +155,10 @@ struct SportsView: View {
                     }
                 }
                 .padding(.vertical, 14)
-                .padding(.horizontal, 8)
+                .padding(.horizontal, 10)
             }
-            .scrollClipDisabledIfAvailable()
+            .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.95),
+                                         .init(color: .clear, location: 1)], startPoint: .leading, endPoint: .trailing))
             Spacer(minLength: 12)
             if store.pending > 0 { ProgressView() }
             SportsChip(systemImage: "arrow.clockwise", selected: false) { store.refresh() }
@@ -284,26 +285,31 @@ struct SportsView: View {
                     if event.state == .live { SportsLiveBadge() }
                 }
                 if event.sides.count == 2 {
-                    SportsMatchup(event: event, league: league, hideScores: settings.hides(event), width: width)
+                    SportsMatchup(event: event, league: league, hideScores: settings.hides(event), width: width,
+                                  places: places(event, league: league), showsForm: true)
                 } else {
                     Text(event.title)
                         .font(.system(size: 40, weight: .bold))
                         .lineLimit(3)
                 }
-                Text(Self.whenLine(event, hideScores: settings.hides(event)))
-                    .font(.system(size: 24, weight: .semibold))
-                    .foregroundColor(LiveTVTheme.accent)
+                // "52' · MHPArena" in one line.
+                HStack(spacing: 10) {
+                    Text(Self.whenLine(event, hideScores: settings.hides(event)))
+                        .font(.system(size: 24, weight: .semibold))
+                        .foregroundColor(LiveTVTheme.accent)
+                    if let place = event.venue ?? event.subtitle {
+                        Text("·").foregroundColor(.white.opacity(0.5))
+                        Label(place, systemImage: "mappin.and.ellipse")
+                            .font(.system(size: 20))
+                            .foregroundColor(.white.opacity(0.7))
+                            .lineLimit(1)
+                    }
+                }
                 if let situation = event.situation, !settings.hides(event) {
                     Text(situation).font(.system(size: 21)).foregroundColor(.white.opacity(0.8))
                 }
                 if let note = event.note {
                     Text(note).font(.system(size: 20)).foregroundColor(.white.opacity(0.7))
-                }
-                if let subtitle = event.subtitle {
-                    Label(subtitle, systemImage: "mappin.and.ellipse")
-                        .font(.system(size: 20))
-                        .foregroundColor(.white.opacity(0.7))
-                        .lineLimit(2)
                 }
                 if settings.showsBroadcasts, !event.broadcasts.isEmpty {
                     Label(event.broadcasts.prefix(5).joined(separator: ", "), systemImage: "tv")
@@ -329,42 +335,31 @@ struct SportsView: View {
         }
     }
 
-    /// Odds, both teams' form and places, and the goals so far.
+    /// The goals so far, then the odds in one line.
     @ViewBuilder
     private func extrasSection(_ event: SportsEvent, league: League) -> some View {
         let extras = panelExtras[event.id]
         let odds = event.odds ?? extras?.odds
-        let sides = event.ordered(league.sport)
-        let table = store.standings[league.id]
-        if settings.showsOdds, let odds, !odds.isEmpty, event.state != .post {
-            panelSection(L10n.string("livetv_sports_odds_title", fallback: "Odds")) {
-                SportsOddsView(odds: odds, event: event, league: league, compact: true)
-            }
-        }
-        if sides.count == 2, sides.contains(where: { $0.form != nil }) || table != nil {
-            panelSection(L10n.string("livetv_sports_form", fallback: "Form")) {
-                VStack(alignment: .leading, spacing: 8) {
-                    ForEach(Array(sides.enumerated()), id: \.offset) { _, side in
-                        HStack(spacing: 12) {
-                            SportsTeamLogo(team: side.team, size: 30)
-                            SportsFormDots(results: SportsFormDots.split(side.form), size: 26)
-                            Spacer(minLength: 6)
-                            if let place = table?.find(side.team.id)?.row.pos {
-                                Text(SportsStandings.ordinal(place))
-                                    .font(.system(size: 19, weight: .heavy))
-                                    .foregroundColor(.white.opacity(0.8))
-                            }
-                        }
-                    }
-                }
-            }
-        }
         if let extras, !settings.hides(event), event.state != .pre, !extras.moments.isEmpty {
             panelSection(league.sport == .football ? L10n.string("livetv_sports_goals", fallback: "Goals")
                                                    : L10n.string("livetv_sports_scoring", fallback: "Scoring")) {
-                SportsMomentsSummary(moments: extras.moments, event: event, limit: 5)
+                SportsMomentsSummary(moments: extras.moments, event: event, limit: 4)
             }
         }
+        if settings.showsOdds, let odds, !odds.isEmpty, event.state != .post {
+            SportsOddsView(odds: odds, event: event, league: league, compact: true)
+                .padding(.top, 4)
+        }
+    }
+
+    /// Both teams' places in their table.
+    private func places(_ event: SportsEvent, league: League) -> [String: Int] {
+        guard let table = store.standings[league.id] else { return [:] }
+        var places: [String: Int] = [:]
+        for side in event.sides {
+            if let row = table.find(side.team.id)?.row { places[side.team.id] = row.pos }
+        }
+        return places
     }
 
     private func panelSection<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
@@ -506,7 +501,7 @@ struct SportsGameCard: View {
         let argb = side.team.color ?? side.team.altColor ?? 0xFF333A45
         let color = Color(sportsARGB: argb)
         let showScore = event.hasScore && !hideScores
-        let lost = showScore && event.state == .post && !side.winner && event.sides.contains { $0.winner }
+        let won = showScore && event.state == .post && side.winner
         return HStack(spacing: 12) {
             SportsTeamLogo(team: side.team, size: 40)
             Text(side.team.name)
@@ -515,8 +510,11 @@ struct SportsGameCard: View {
                 .minimumScaleFactor(0.75)
             Spacer(minLength: 8)
             if showScore {
+                if won {
+                    Image(systemName: "arrowtriangle.left.fill").font(.system(size: 12, weight: .bold))
+                }
                 Text(side.score ?? "")
-                    .font(.system(size: 28, weight: .heavy))
+                    .font(.system(size: 28, weight: won || event.state != .post ? .heavy : .medium))
                     .monospacedDigit()
             }
         }
@@ -525,7 +523,6 @@ struct SportsGameCard: View {
         .frame(height: 56)
         .background(
             LinearGradient(colors: [color, color.opacity(SportsColors.isLight(argb) ? 0.85 : 0.5)], startPoint: .leading, endPoint: .trailing))
-        .opacity(lost ? 0.6 : 1)
     }
 }
 
@@ -932,6 +929,15 @@ enum SportsColors {
         let r = Double((argb >> 16) & 0xFF), g = Double((argb >> 8) & 0xFF), b = Double(argb & 0xFF)
         return 0.299 * r + 0.587 * g + 0.114 * b > 170
     }
+
+    /// How far apart two colours look (0 the same, ~440 black and white).
+    static func distance(_ a: UInt32, _ b: UInt32) -> Double {
+        func parts(_ c: UInt32) -> (Double, Double, Double) {
+            (Double((c >> 16) & 0xFF), Double((c >> 8) & 0xFF), Double(c & 0xFF))
+        }
+        let x = parts(a), y = parts(b)
+        return ((x.0 - y.0) * (x.0 - y.0) * 0.3 + (x.1 - y.1) * (x.1 - y.1) * 0.59 + (x.2 - y.2) * (x.2 - y.2) * 0.11).squareRoot() * 1.7
+    }
 }
 
 /// The two teams big: logo, name, record, and the score (or kick-off)
@@ -944,12 +950,16 @@ struct SportsMatchup: View {
     var logoSize: CGFloat = 110
     /// A small star on the logo of a team you follow (the game's page).
     var follow = false
+    /// The teams' places in their table (by team id).
+    var places: [String: Int] = [:]
+    /// The last five results under each team (the Sports page's panel).
+    var showsForm = false
 
     var body: some View {
         let sides = event.ordered(league.sport)
         let showScore = event.hasScore && !hideScores
         HStack(alignment: .center, spacing: 20) {
-            column(sides[0], dim: showScore && event.state == .post && !sides[0].winner && sides[1].winner)
+            column(sides[0])
             Group {
                 if showScore {
                     Text("\(sides[0].score ?? "") – \(sides[1].score ?? "")")
@@ -963,12 +973,12 @@ struct SportsMatchup: View {
                 }
             }
             .frame(width: 160 * logoSize / 110)
-            column(sides[1], dim: showScore && event.state == .post && !sides[1].winner && sides[0].winner)
+            column(sides[1])
         }
         .frame(width: width)
     }
 
-    private func column(_ side: SportsSide, dim: Bool) -> some View {
+    private func column(_ side: SportsSide) -> some View {
         VStack(spacing: 10) {
             SportsTeamLogo(team: side.team, size: logoSize)
                 .overlay(alignment: .topTrailing) {
@@ -982,12 +992,18 @@ struct SportsMatchup: View {
                 .multilineTextAlignment(.center)
                 .lineLimit(2)
                 .minimumScaleFactor(0.8)
-            if let record = side.record ?? side.team.record {
-                Text(record).font(.system(size: 18)).foregroundColor(.white.opacity(0.6))
+            // "10th · 4W · 1D · 5L": the place and the season's record.
+            let record = SportsMoments.record(side.record ?? side.team.record, draws: league.sport.homeFirst)
+            let line = [places[side.team.id].map(SportsStandings.ordinal), record].compactMap { $0 }.joined(separator: " · ")
+            if !line.isEmpty {
+                Text(line).font(.system(size: 18, weight: .semibold)).foregroundColor(.white.opacity(0.65)).lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            if showsForm, !SportsFormDots.split(side.form).isEmpty, !hideScores {
+                SportsFormDots(results: SportsFormDots.split(side.form), size: 22)
             }
         }
         .frame(width: max((width - 200 * logoSize / 110) / 2, 100))
-        .opacity(dim ? 0.55 : 1)
     }
 }
 

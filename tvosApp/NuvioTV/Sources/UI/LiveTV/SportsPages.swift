@@ -222,26 +222,7 @@ struct SportsTablesView: View {
                         .font(.system(size: 19))
                         .foregroundColor(Color(sportsARGB: zone.color))
                 }
-                // Every number on one line ("42:19" too), sharing the width.
-                HStack(spacing: 8) {
-                    ForEach(standings.columns, id: \.key) { column in
-                        if let value = row.values[column.key] {
-                            VStack(spacing: 4) {
-                                Text(value)
-                                    .font(.system(size: 28, weight: .heavy))
-                                    .monospacedDigit()
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.6)
-                                Text(column.label)
-                                    .font(.system(size: 15, weight: .bold))
-                                    .foregroundColor(.white.opacity(0.5))
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.7)
-                            }
-                            .frame(maxWidth: .infinity)
-                        }
-                    }
-                }
+                SportsStatsLine(columns: standings.columns.filter { row.values[$0.key] != nil }, values: row.values)
                 if let last {
                     SportsGameLine(label: L10n.string("livetv_sports_last_game", fallback: "Last"), event: last, team: info,
                                    hideScore: settings.hides(last))
@@ -315,7 +296,6 @@ struct SportsGameLine: View {
         let sport = SportsCatalog.league(event.leagueId)?.sport ?? .football
         let sides = event.ordered(sport)
         let showScore = event.hasScore && !hideScore
-        let result = showScore ? SportsTablesView.form(team, games: [event]).first : nil
         return VStack(alignment: .leading, spacing: 6) {
             Text(label.uppercased() + " · " + formatter.string(from: event.start))
                 .font(.system(size: 15, weight: .bold))
@@ -328,15 +308,9 @@ struct SportsGameLine: View {
                         .font(.system(size: 21, weight: .heavy))
                         .monospacedDigit()
                         .lineLimit(1)
-                        .fixedSize()
+                        .minimumScaleFactor(0.8)
+                        .frame(width: 92)
                     side(sides[1], alignRight: true)
-                    if let result {
-                        Text(SportsFormDots.letter(result))
-                            .font(.system(size: 14, weight: .heavy))
-                            .foregroundColor(result == "D" ? .black : .white)
-                            .frame(width: 26, height: 26)
-                            .background(Circle().fill(SportsFormDots.color(result)))
-                    }
                 }
             } else {
                 Text(event.title).font(.system(size: 21, weight: .semibold)).lineLimit(1)
@@ -531,5 +505,43 @@ private struct SportsLeagueChip: View {
         .focusEffectDisabledIfAvailable()
         .scaleEffect(focused ? 1.06 : 1)
         .animation(.easeOut(duration: 0.14), value: focused)
+    }
+}
+
+/// A team's numbers in a row (P W D L GOALS GD PTS): one size for all,
+/// on one baseline, the labels in a row below; the goals' column wider.
+struct SportsStatsLine: View {
+    let columns: [SportsStandingsColumn]
+    let values: [String: String]
+
+    var body: some View {
+        let longest = columns.map { (values[$0.key] ?? "").count }.max() ?? 0
+        let size: CGFloat = longest > 6 ? 20 : (longest > 5 ? 22 : 26)
+        GeometryReader { box in
+            let units = columns.reduce(0.0) { $0 + Self.weight($1.key) }
+            HStack(spacing: 0) {
+                ForEach(columns, id: \.key) { column in
+                    VStack(spacing: 4) {
+                        Text(values[column.key] ?? "")
+                            .font(.system(size: size, weight: .heavy))
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .fixedSize()
+                        Text(column.label)
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundColor(.white.opacity(0.5))
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
+                    .frame(width: units > 0 ? box.size.width * Self.weight(column.key) / units : 0)
+                }
+            }
+        }
+        .frame(height: size + 26)
+    }
+
+    /// The goals ("27:15") take more room than one number.
+    static func weight(_ key: String) -> Double {
+        key == "goals" ? 1.7 : (key == "points" || key == "pointDifferential" ? 1.15 : 1)
     }
 }

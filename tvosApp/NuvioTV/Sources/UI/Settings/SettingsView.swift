@@ -14742,6 +14742,12 @@ private struct LicensesAttributionsSheet: View {
             license: "OpenLigaDB (free, community data)"
         ),
         LicenseEntry(
+            id: "odds",
+            title: "Betting odds",
+            body: "The odds by a game on the Sports page come from the bookmakers ESPN lists them for (DraftKings, Bet 365), through ESPN's scoreboard; shown as information only, without links.",
+            license: "DraftKings, Bet 365 via ESPN"
+        ),
+        LicenseEntry(
             id: "wikimedia",
             title: "Wikimedia Commons",
             body: "Club logos of the 3. Liga, as OpenLigaDB links them, the logos of the leagues ESPN has none for, and the stadium photos behind the Sports pages (Wikipedia / Wikidata / Wikimedia Commons). Logos belong to their clubs and competitions; photos to their authors, under the license on each file's Commons page (mostly CC BY-SA).",

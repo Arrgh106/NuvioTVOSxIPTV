@@ -30,6 +30,15 @@ struct SportsOdds: Codable, Hashable, Sendable {
         return "-" + String(Int((100 / (decimal - 1)).rounded()))
     }
 
+    /// An over/under line ("2.5" goals) in the locale's way ("2,5").
+    static func line(_ value: Double) -> String {
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .decimal
+        formatter.minimumFractionDigits = value.rounded() == value ? 0 : 1
+        formatter.maximumFractionDigits = 1
+        return formatter.string(from: NSNumber(value: value)) ?? String(value)
+    }
+
     /// "2.10" in the locale's way ("2,10"), or "+110".
     static func text(_ decimal: Double?, us: Bool) -> String {
         guard let decimal else { return "–" }
@@ -91,6 +100,18 @@ struct SportsMoment: Hashable, Sendable {
     var score: String?
 
     var isGoal: Bool { [.goal, .ownGoal, .penaltyGoal].contains(kind) }
+}
+
+/// The moments of one half (period, quarter…), each with its number in
+/// the whole game.
+struct SportsMomentSection: Hashable, Sendable {
+    struct Item: Hashable, Sendable {
+        let index: Int
+        let moment: SportsMoment
+    }
+
+    let period: Int
+    let items: [Item]
 }
 
 /// A player of a line-up: where he plays and what he did.
@@ -233,6 +254,27 @@ enum SportsMoments {
         if let finalH, let finalA, finalH != home || finalA != away {
             for index in moments.indices { moments[index].score = nil }
         }
+    }
+
+    /// The moments by section (half, period…), each with its number in the
+    /// whole game: one id per moment, never repeated from one half to the
+    /// next.
+    static func sections(_ moments: [SportsMoment]) -> [SportsMomentSection] {
+        let indexed = moments.enumerated().map { SportsMomentSection.Item(index: $0.offset, moment: $0.element) }
+        return Array(Set(moments.map(\.period))).sorted().map { period in
+            SportsMomentSection(period: period, items: indexed.filter { $0.moment.period == period })
+        }
+    }
+
+    /// A season record ("3-4-4": won, drawn, lost) the short way
+    /// ("3W · 4D · 4L"); others as they are.
+    static func record(_ text: String?, draws: Bool) -> String? {
+        guard let text else { return nil }
+        let parts = text.split(separator: "-").map(String.init)
+        guard parts.allSatisfy({ Int($0) != nil }) else { return text }
+        if draws, parts.count == 3 { return "\(parts[0])W · \(parts[1])D · \(parts[2])L" }
+        if parts.count == 2 { return "\(parts[0])W · \(parts[1])L" }
+        return text
     }
 
     // MARK: Line-ups

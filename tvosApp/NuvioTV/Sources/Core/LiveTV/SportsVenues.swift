@@ -136,9 +136,16 @@ enum SportsVenues {
     /// A ground's picture (its Commons file), unless it's demolished.
     static func groundImage(_ data: Data, item id: String) -> String? {
         guard let claims = claims(data, id: id), values(claims, "P576").isEmpty,
-              let file = (values(claims, "P18").first?["mainsnak"] as? JSON).flatMap({ ($0["datavalue"] as? JSON)?["value"] as? String })
-        else { return nil }
+              let file = (values(claims, "P18").first?["mainsnak"] as? JSON).flatMap({ ($0["datavalue"] as? JSON)?["value"] as? String }),
+              isPhoto(file) else { return nil }
         return fileURL(file)
+    }
+
+    /// A photo, not a drawing: no SVG, no logo (an article's own picture
+    /// is often the stadium's logo).
+    static func isPhoto(_ link: String) -> Bool {
+        let lower = link.lowercased()
+        return !lower.contains(".svg") && !lower.contains("logo") && !lower.contains("wordmark")
     }
 
     // MARK: Players

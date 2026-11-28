@@ -1201,5 +1201,18 @@ let twoGroups = SportsStandings(leagueId: "x", kind: .table, columns: [], groups
     SportsStandingsGroup(name: "B", rows: [SportsStandingsRow(id: "2", name: "Two", shortName: "Two", logo: nil, pos: 1, values: [:])])])
 check(twoGroups.groups(of: ["2"]).groups.map(\.name) == ["B"], "tables: a game's page shows its teams' group")
 
+// Round 10: sections with their own numbers, records, photos not logos (17d)
+let sectioned = SportsMoments.sections(timeline)
+let numbers = sectioned.flatMap { $0.items.map(\.index) }
+check(sectioned.map(\.period) == [1, 2] && numbers.count == timeline.count && Set(numbers).count == numbers.count,
+      "timeline: every moment of every half kept, each with its own number")
+check(SportsMoments.record("3-4-4", draws: true) == "3W · 4D · 4L" && SportsMoments.record("10-2", draws: false) == "10W · 2L"
+      && SportsMoments.record("Top 4", draws: true) == "Top 4", "records: won, drawn, lost the short way")
+check(!SportsVenues.isPhoto("https://upload.wikimedia.org/RheinEnergieSTADION_Logo.svg/1920px.png")
+      && SportsVenues.isPhoto("https://upload.wikimedia.org/Germany_bremen_stadium.jpg"), "venues: a logo is not a stadium photo")
+let logoGround = #"{"entities":{"Q7":{"claims":{"P18":[{"mainsnak":{"datavalue":{"value":"Stadium logo.svg"}}}]}}}}"#
+check(SportsVenues.groundImage(Data(logoGround.utf8), item: "Q7") == nil, "venues: a drawing on Wikidata is not taken either")
+check(SportsOdds.line(2.5).count == 3 && SportsOdds.line(48).count == 2, "odds: the over/under line, one decimal when it has one")
+
 print("\(passed) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)
