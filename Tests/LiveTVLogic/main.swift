@@ -1130,12 +1130,12 @@ let keyEventsJSON = """
  {"type":{"type":"goal---volley"},"clock":{"displayValue":"90'+2'"},"period":{"number":2},"team":{"id":"137"},"participants":[{"athlete":{"displayName":"Niclas Füllkrug"}},{"athlete":{"displayName":"Romano Schmid"}}]}
 ]}
 """
-let timeline = SportsMoments.parse(Data(keyEventsJSON.utf8), sport: .football, homeId: "137", finalHome: "2", finalAway: "1")
-check(timeline.map(\.kind) == [.penaltyGoal, .yellow, .goal, .sub, .goal], "timeline: penalty, card, goal, substitution, goal; no kick-off")
-check(timeline.map(\.score) == ["0–1", nil, "1–1", nil, "2–1"], "timeline: the score after each goal, home first")
-check(timeline[3].player == "Mick Schmetgens" && timeline[3].detail == "Paul Erevbenagie" && timeline[3].home == true,
+let gameMoments = SportsMoments.parse(Data(keyEventsJSON.utf8), sport: .football, homeId: "137", finalHome: "2", finalAway: "1")
+check(gameMoments.map(\.kind) == [.penaltyGoal, .yellow, .goal, .sub, .goal], "timeline: penalty, card, goal, substitution, goal; no kick-off")
+check(gameMoments.map(\.score) == ["0–1", nil, "1–1", nil, "2–1"], "timeline: the score after each goal, home first")
+check(gameMoments[3].player == "Mick Schmetgens" && gameMoments[3].detail == "Paul Erevbenagie" && gameMoments[3].home == true,
       "timeline: who came on, who went off, whose")
-check(timeline[4].detail == "Romano Schmid" && timeline[1].detail == nil, "timeline: the assist; a card has none")
+check(gameMoments[4].detail == "Romano Schmid" && gameMoments[1].detail == nil, "timeline: the assist; a card has none")
 let wrongCount = SportsMoments.parse(Data(keyEventsJSON.utf8), sport: .football, homeId: "137", finalHome: "3", finalAway: "1")
 check(wrongCount.allSatisfy { $0.score == nil }, "timeline: no scores when the count misses the final score")
 let nflPlays = #"{"scoringPlays":[{"period":{"number":2},"clock":{"displayValue":"4:12"},"team":{"id":"4"},"scoringType":{"abbreviation":"TD"},"text":"Chase 12 Yd pass","homeScore":7,"awayScore":3}]}"#
@@ -1202,9 +1202,9 @@ let twoGroups = SportsStandings(leagueId: "x", kind: .table, columns: [], groups
 check(twoGroups.groups(of: ["2"]).groups.map(\.name) == ["B"], "tables: a game's page shows its teams' group")
 
 // Round 10: sections with their own numbers, records, photos not logos (17d)
-let sectioned = SportsMoments.sections(timeline)
+let sectioned = SportsMoments.sections(gameMoments)
 let numbers = sectioned.flatMap { $0.items.map(\.index) }
-check(sectioned.map(\.period) == [1, 2] && numbers.count == timeline.count && Set(numbers).count == numbers.count,
+check(sectioned.map(\.period) == [1, 2] && numbers.count == gameMoments.count && Set(numbers).count == numbers.count,
       "timeline: every moment of every half kept, each with its own number")
 check(SportsMoments.record("3-4-4", draws: true) == "3W · 4D · 4L" && SportsMoments.record("10-2", draws: false) == "10W · 2L"
       && SportsMoments.record("Top 4", draws: true) == "Top 4", "records: won, drawn, lost the short way")
