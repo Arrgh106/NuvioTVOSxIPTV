@@ -14742,6 +14742,12 @@ private struct LicensesAttributionsSheet: View {
             license: "OpenLigaDB (free, community data)"
         ),
         LicenseEntry(
+            id: "api-football",
+            title: "API-Football",
+            body: "With your own key (Settings → Sports): the 3. Liga's events, line-ups, stats, top players and player photos, from api-sports.io. Data and photos belong to API-Sports and their sources.",
+            license: "API-Sports terms of use (your own account)"
+        ),
+        LicenseEntry(
             id: "odds",
             title: "Betting odds",
             body: "The odds by a game on the Sports page come from the bookmakers ESPN lists them for (DraftKings, Bet 365), through ESPN's scoreboard; shown as information only, without links.",

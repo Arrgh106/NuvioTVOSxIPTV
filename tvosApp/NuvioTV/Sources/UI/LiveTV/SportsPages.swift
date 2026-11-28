@@ -121,6 +121,10 @@ struct SportsTablesView: View {
     var onFocus: (TeamInfo) -> Void = { _ in }
     /// A league chip being moved: the rest of the page holds still.
     var onMoving: (Bool) -> Void = { _ in }
+    /// Menu on the league chips: up to the page's chip.
+    var onExitChips: () -> Void = {}
+    /// Menu in the table or panel: back to the league's chip.
+    @FocusState private var chipFocus: String?
     /// The league chip being moved (long press on it).
     @State private var movingID: String?
     @ObservedObject private var store = SportsStore.shared
@@ -154,16 +158,12 @@ struct SportsTablesView: View {
                         ForEach(list) { item in
                             SportsLeagueChip(
                                 league: item, logo: store.leagueLogos[item.id], selected: item.id == league?.id,
-                                moving: movingID == item.id,
                                 action: {
                                     leagueID = item.id
                                     focusedRow = nil
                                 },
                                 onLongPress: { startMoving(item.id) },
-                                onMove: { move(item.id, $0, list: list, proxy: proxy) },
-                                onDone: stopMoving)
-                            // While one moves, the others can't take focus.
-                            .disabled(movingID != nil && movingID != item.id)
+                                focus: $chipFocus)
                             .id(item.id)
                             .onAppear { store.wantLogo(item) }
                         }
@@ -172,19 +172,33 @@ struct SportsTablesView: View {
                     .padding(.vertical, 14)
                 }
                 .scrollClipDisabledIfAvailable()
+                .onChange(of: chipFocus) { _, id in if let id { withAnimation { proxy.scrollTo(id, anchor: .center) } } }
             }
             .focusSection()
+            .onExitCommand(perform: onExitChips)
             if let league {
                 // A new league: a new table and panel (nothing kept from the
                 // one before; ESPN numbers a club the same in every
                 // competition).
                 content(league)
                     .id(league.id)
-                    .disabled(movingID != nil)
+                    .onExitCommand { chipFocus = league.id }
                     .task(id: league.id) { await store.loadStandings(league) }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        // Moving a league chip: a layer of its own (nothing else to reach,
+        // not even the app's side menu).
+        .fullScreenCover(isPresented: Binding(get: { movingID != nil }, set: { if !$0 { stopMoving() } })) {
+            if let moving = movingID {
+                SportsMoveOverlay(movingID: moving, items: {
+                    candidates.filter { !store.noTable.contains($0.id) }
+                        .map { SportsMoveItem(id: $0.id, title: $0.name, league: $0) }
+                }, onMove: { direction in
+                    move(moving, direction, list: candidates.filter { !store.noTable.contains($0.id) })
+                }, onDone: stopMoving)
+            }
+        }
         // Every league's table side by side: switching is instant (a
         // competition without one is asked too, in case it has one now).
         .task(id: candidates.map(\.id)) { await store.loadStandings(candidates) }
@@ -226,7 +240,7 @@ struct SportsTablesView: View {
         onMoving(false)
     }
 
-    private func move(_ id: String, _ direction: MoveCommandDirection, list: [League], proxy: ScrollViewProxy) {
+    private func move(_ id: String, _ direction: MoveCommandDirection, list: [League]) {
         guard let index = list.firstIndex(where: { $0.id == id }) else { return }
         let target: Int
         switch direction {
@@ -236,8 +250,7 @@ struct SportsTablesView: View {
         case .down: target = list.count - 1
         @unknown default: return
         }
-        withAnimation(.easeOut(duration: 0.18)) { settings.moveLeague(id, to: target, among: list) }
-        proxy.scrollTo(id, anchor: .center)
+        settings.moveLeague(id, to: target, among: list)
     }
 
     /// The team in focus: badge, place, numbers, last result, next game.
@@ -547,15 +560,13 @@ private struct SportsLeagueChip: View {
     let league: League
     let logo: String?
     let selected: Bool
-    var moving = false
     let action: () -> Void
     var onLongPress: () -> Void = {}
-    var onMove: (MoveCommandDirection) -> Void = { _ in }
-    var onDone: () -> Void = {}
+    var focus: FocusState<String?>.Binding? = nil
 
     var body: some View {
-        SportsChipBody(selected: selected, moving: moving, height: 52, action: action,
-                       onLongPress: onLongPress, onMove: onMove, onDone: onDone) { focused in
+        SportsChipBody(selected: selected, height: 52, action: action,
+                       onLongPress: onLongPress, focus: focus, focusID: league.id) { focused in
             HStack(spacing: 10) {
                 SportsLeagueLogo(league: league, logo: logo, size: 28)
                 Text(league.name).font(.system(size: 20, weight: selected ? .bold : .semibold)).lineLimit(1)

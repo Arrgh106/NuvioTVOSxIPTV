@@ -350,40 +350,81 @@ final class SportsStore: ObservableObject {
     private func round() async {
         let now = Date()
         let offset = dayOffset
+        let due = dueBoards(day: offset, now: now)
+        if !due.isEmpty {
+            pending = due.count
+            await fetchBoards(due) { [weak self] in self?.pending = max(0, (self?.pending ?? 1) - 1) }
+            pending = 0
+        }
+        await refreshSchedules(now: now)
+        // The days either side, quietly: switching day shows them at once.
+        if !Task.isCancelled {
+            let around = [offset - 1, offset + 1].filter { (-Self.daysBack...Self.daysAhead).contains($0) }
+                .flatMap { dueBoards(day: $0, now: now) }
+            if !around.isEmpty { await fetchBoards(around) {} }
+        }
+        scheduleSave()
+    }
+
+    /// The boards of a day not fresh enough.
+    private func dueBoards(day offset: Int, now: Date) -> [(League, String)] {
         var due: [(League, String)] = []
+        var seen: Set<String> = []
         for league in SportsSettings.shared.shownLeagues {
-            for key in Self.keys(league, day: offset, now: now) {
+            for key in Self.keys(league, day: offset, now: now) where seen.insert(key).inserted {
                 if let board = boards[key], now.timeIntervalSince(board.fetchedAt) < maxAge(board, league: league, offset: offset, now: now) {
                     continue
                 }
                 due.append((league, key))
             }
         }
-        if !due.isEmpty {
-            pending = due.count
-            // Four at a time; each league shows as it comes in.
-            var index = 0
-            while index < due.count, !Task.isCancelled {
-                let part = Array(due[index..<min(index + 4, due.count)])
-                index += part.count
-                let results = await withTaskGroup(of: (String, Data?).self) { group in
-                    for (league, key) in part {
-                        group.addTask { (key, await Self.fetchBoard(league, key: key)) }
-                    }
-                    var all: [(String, Data?)] = []
-                    for await item in group { all.append(item) }
-                    return all
+        return due
+    }
+
+    /// Asks the boards six at a time, the next as soon as one is in;
+    /// each is read off the main thread and shows as it comes.
+    private func fetchBoards(_ due: [(League, String)], onEach: @escaping () -> Void) async {
+        await withTaskGroup(of: (String, ParsedBoard?).self) { group in
+            var next = 0
+            func add() {
+                guard next < due.count else { return }
+                let (league, key) = due[next]
+                next += 1
+                group.addTask {
+                    guard let data = await Self.fetchBoard(league, key: key) else { return (key, nil) }
+                    return (key, Self.parse(league, data: data))
                 }
-                for (key, data) in results {
-                    guard let data, let league = SportsCatalog.league(String(key.split(separator: "|").first ?? "")) else { continue }
-                    store(league, key: key, data: data)
-                }
-                pending = max(0, due.count - index)
             }
-            pending = 0
+            for _ in 0..<min(6, due.count) { add() }
+            for await (key, parsed) in group {
+                if let parsed { apply(parsed, key: key) }
+                onEach()
+                if !Task.isCancelled { add() }
+            }
         }
-        await refreshSchedules(now: now)
-        scheduleSave()
+    }
+
+    /// A board read: its games, OpenLigaDB's goals, ESPN's league logo.
+    private struct ParsedBoard: Sendable {
+        let leagueID: String
+        let events: [SportsEvent]
+        let goals: [String: [SportsScoringPlay]]
+        let logo: String?
+    }
+
+    nonisolated private static func parse(_ league: League, data: Data) -> ParsedBoard {
+        if league.onOpenLiga {
+            let parsed = SportsOpenLiga.parseMatches(league, data: data)
+            return ParsedBoard(leagueID: league.id, events: parsed.events, goals: parsed.goals, logo: nil)
+        }
+        return ParsedBoard(leagueID: league.id, events: SportsESPN.parseScoreboard(league, data: data), goals: [:],
+                           logo: SportsESPN.leagueLogo(data))
+    }
+
+    private func apply(_ parsed: ParsedBoard, key: String) {
+        boards[key] = Board(fetchedAt: Date(), events: parsed.events)
+        if !parsed.goals.isEmpty { openLigaGoals.merge(parsed.goals) { _, new in new } }
+        if (leagueLogos[parsed.leagueID] ?? "").isEmpty, let logo = parsed.logo { leagueLogos[parsed.leagueID] = logo }
     }
 
     private func store(_ league: League, key: String, data: Data) {
@@ -520,7 +561,12 @@ final class SportsStore: ObservableObject {
             // The season in one request: games and goals.
             let key = league.id + "|S\(SportsOpenLiga.season(Date()))"
             if boards[key] == nil, let data = await Self.fetchBoard(league, key: key) { store(league, key: key, data: data) }
-            teamLeaders[team.key] = SportsTeams.openLigaScorers(team: team.name, goals: Array(openLigaGoals.values))
+            // API-Football's top scorer and assists (with photos) when you
+            // have a key; else the season's goals as OpenLigaDB has them.
+            let fromAPI = await SportsAPIFootballStore.shared.leaders(team: team.fullName.isEmpty ? team.name : team.fullName,
+                                                                     league: league)
+            teamLeaders[team.key] = fromAPI.isEmpty
+                ? SportsTeams.openLigaScorers(team: team.name, goals: Array(openLigaGoals.values)) : fromAPI
             if boards[key] != nil { teamAt[team.key] = Date() }
             return
         }
@@ -563,7 +609,17 @@ final class SportsStore: ObservableObject {
     /// once, so a cup without one is known before it's chosen).
     func loadStandings(_ leagues: [League]) async {
         await withTaskGroup(of: Void.self) { group in
-            for league in leagues { group.addTask { _ = await self.loadStandings(league) } }
+            var next = 0
+            for _ in 0..<min(6, leagues.count) {
+                let league = leagues[next]
+                next += 1
+                group.addTask { _ = await self.loadStandings(league) }
+            }
+            for await _ in group where next < leagues.count {
+                let league = leagues[next]
+                next += 1
+                group.addTask { _ = await self.loadStandings(league) }
+            }
         }
     }
 
@@ -661,6 +717,16 @@ final class SportsStore: ObservableObject {
                 extras.tableTitle = around.title
                 extras.tableHead = around.head
                 extras.table = around.rows
+            }
+            // With your API-Football key (17h): cards, substitutions and
+            // assists, the line-ups, stats, referee and venue.
+            if let detail = await SportsAPIFootballStore.shared.detail(for: event, league: league) {
+                if !detail.moments.isEmpty { extras.moments = detail.moments }
+                extras.lineups = [detail.home, detail.away].compactMap { $0 }
+                if !detail.stats.isEmpty { extras.stats = detail.stats }
+                extras.referee = detail.referee ?? extras.referee
+                extras.venue = detail.venue ?? extras.venue
+                extras.city = detail.city ?? extras.city
             }
             return extras
         }

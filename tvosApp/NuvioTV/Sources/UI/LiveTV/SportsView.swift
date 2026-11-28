@@ -26,6 +26,9 @@ struct SportsView: View {
     /// chip: the rest of the page holds still.
     @State private var movingSport: Sport?
     @State private var movingLeague = false
+    /// Menu goes one level up: from the games to the day, from the day (or
+    /// a page) to the page's chip on top, from there out of Sports.
+    @FocusState private var chipFocus: String?
     /// The focused games' summaries (their goals for the panel).
     @State private var panelExtras: [String: SportsGameExtras] = [:]
     /// Redrawn every 30 s (clocks, time bars, Today).
@@ -66,19 +69,23 @@ struct SportsView: View {
                 SportsMyTeamsView(now: tick, onOpen: { openGame = SportsGameID(id: $0.id) },
                                   onFocus: { scene = SportsScene(event: $0) })
                     .focusSection()
+                    .onExitCommand { chipFocus = "page.myTeams" }
             case .tables:
-                SportsTablesView(onFocus: { scene = SportsScene(team: $0) }, onMoving: { movingLeague = $0 })
+                SportsTablesView(onFocus: { scene = SportsScene(team: $0) }, onMoving: { movingLeague = $0 },
+                                 onExitChips: { chipFocus = "page.tables" })
                     .focusSection()
             case .events:
             dayStrip
                 .padding(.top, 14)
                 .focusSection()
+                .onExitCommand { chipFocus = pageChipID }
             HStack(alignment: .top, spacing: 30) {
                 // Its own section: down from any day lands on a game, even
                 // one not right below it.
                 list(games)
                     .frame(width: Self.paneWidth)
                     .focusSection()
+                    .onExitCommand { chipFocus = "day.\(store.dayOffset)" }
                 GeometryReader { box in
                     details(focused, width: max(box.size.width - 56, 200))
                         .padding(28)
@@ -117,6 +124,29 @@ struct SportsView: View {
         .sheet(isPresented: $showsLeagues) { SportsLeaguesPicker() }
         .sheet(isPresented: $showsTeams) { SportsTeamsPicker() }
         .sheet(isPresented: $showsSports) { SportsSportsPicker() }
+        // Moving a sport chip: a layer of its own (nothing else to reach,
+        // not even the app's side menu).
+        .fullScreenCover(isPresented: Binding(get: { movingSport != nil }, set: { if !$0 { movingSport = nil } })) {
+            if let moving = movingSport {
+                SportsMoveOverlay(movingID: moving.rawValue, items: {
+                    let sports = Set(allGames.map(\.league.sport))
+                    return settings.visibleSports.filter { sports.contains($0) }
+                        .map { SportsMoveItem(id: $0.rawValue, title: $0.icon + " " + $0.label, league: nil) }
+                }, onMove: { direction in
+                    let sports = Set(allGames.map(\.league.sport))
+                    let shown = settings.visibleSports.filter { sports.contains($0) }
+                    let offset: Int
+                    switch direction {
+                    case .left: offset = -1
+                    case .right: offset = 1
+                    case .up: offset = -100
+                    case .down: offset = 100
+                    @unknown default: offset = 0
+                    }
+                    settings.moveSport(moving, by: offset, among: shown)
+                }, onDone: { movingSport = nil })
+            }
+        }
         .fullScreenCover(item: $openGame) { game in SportsGamePage(eventID: game.id) }
         .onAppear {
             settings.reload()
@@ -124,6 +154,15 @@ struct SportsView: View {
         }
         .onDisappear { store.setVisible(false) }
         .onReceive(Timer.publish(every: 30, on: .main, in: .common).autoconnect()) { tick = $0 }
+    }
+
+    /// The chip on top of the page shown (Menu lands there).
+    private var pageChipID: String {
+        switch page {
+        case .myTeams: return "page.myTeams"
+        case .tables: return "page.tables"
+        case .events: return liveOnly ? "page.live" : (sport.map { "sport." + $0.rawValue } ?? "page.all")
+        }
     }
 
     // MARK: Header
@@ -139,23 +178,24 @@ struct SportsView: View {
                 HStack(spacing: 14) {
                     Group {
                     SportsChip(title: L10n.string("livetv_sports_my_teams", fallback: "My Teams"), systemImage: "star.fill",
-                               selected: page == .myTeams) {
+                               selected: page == .myTeams, focus: $chipFocus, focusID: "page.myTeams") {
                         page = .myTeams
                         store.loadFollowed()
                     }
                     SportsChip(title: L10n.string("livetv_sports_all", fallback: "All Events"),
-                               selected: page == .events && sport == nil && !liveOnly) {
+                               selected: page == .events && sport == nil && !liveOnly, focus: $chipFocus, focusID: "page.all") {
                         page = .events
                         sport = nil
                         liveOnly = false
                     }
                     SportsChip(title: liveCount > 0 ? L10n.format("livetv_sports_live_count", fallback: "Live (%d)", liveCount)
                                                     : L10n.string("livetv_sports_live", fallback: "Live"),
-                               selected: page == .events && liveOnly) {
+                               selected: page == .events && liveOnly, focus: $chipFocus, focusID: "page.live") {
                         page = .events
                         liveOnly.toggle()
                     }
-                    SportsChip(title: "🏆 " + L10n.string("livetv_sports_tables", fallback: "Tables"), selected: page == .tables) {
+                    SportsChip(title: "🏆 " + L10n.string("livetv_sports_tables", fallback: "Tables"), selected: page == .tables,
+                               focus: $chipFocus, focusID: "page.tables") {
                         page = .tables
                     }
                     }
@@ -165,20 +205,8 @@ struct SportsView: View {
                     let shownSports = settings.visibleSports.filter { sports.contains($0) }
                     ForEach(shownSports, id: \.self) { item in
                         SportsChip(title: item.icon + " " + item.label, selected: page == .events && sport == item,
-                                   moving: movingSport == item,
                                    onLongPress: { movingSport = item },
-                                   onMove: { direction in
-                                       let offset: Int
-                                       switch direction {
-                                       case .left: offset = -1
-                                       case .right: offset = 1
-                                       case .up: offset = -100
-                                       case .down: offset = 100
-                                       @unknown default: offset = 0
-                                       }
-                                       withAnimation(.easeOut(duration: 0.18)) { settings.moveSport(item, by: offset, among: shownSports) }
-                                   },
-                                   onDone: { movingSport = nil }) {
+                                   focus: $chipFocus, focusID: "sport." + item.rawValue) {
                             page = .events
                             sport = sport == item ? nil : item
                         }
@@ -186,14 +214,15 @@ struct SportsView: View {
                     }
                 }
                 .padding(.vertical, 14)
-                .padding(.horizontal, 10)
+                .padding(.leading, 10)
+                // Room past the fade: the last chip scrolls clear of it.
+                .padding(.trailing, 80)
             }
             .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.95),
                                          .init(color: .clear, location: 1)], startPoint: .leading, endPoint: .trailing))
             Spacer(minLength: 12)
-            if store.pending > 0 { ProgressView() }
             Group {
-                SportsChip(systemImage: "arrow.clockwise", selected: false) { store.refresh() }
+                SportsChip(systemImage: "arrow.clockwise", selected: false, spinning: store.pending > 0) { store.refresh() }
                     .accessibilityLabel(L10n.string("livetv_refresh", fallback: "Refresh"))
                 SportsChip(systemImage: "gearshape", selected: false) { showsQuickMenu = true }
                     .accessibilityLabel(L10n.string("livetv_sports_quick_menu", fallback: "Sports options"))
@@ -208,7 +237,8 @@ struct SportsView: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 12) {
                     ForEach(-SportsStore.daysBack...SportsStore.daysAhead, id: \.self) { offset in
-                        SportsChip(title: Self.dayTitle(offset), selected: store.dayOffset == offset, small: true) {
+                        SportsChip(title: Self.dayTitle(offset), selected: store.dayOffset == offset, small: true,
+                                   focus: $chipFocus, focusID: "day.\(offset)") {
                             store.dayOffset = offset
                             focusedID = nil
                         }
@@ -843,18 +873,23 @@ struct SportsChip: View {
     var systemImage: String? = nil
     let selected: Bool
     var small = false
-    var moving = false
+    /// Turning (Refresh while loading).
+    var spinning = false
     var onLongPress: (() -> Void)? = nil
-    var onMove: (MoveCommandDirection) -> Void = { _ in }
-    var onDone: () -> Void = {}
+    var focus: FocusState<String?>.Binding? = nil
+    var focusID = ""
     let action: () -> Void
 
     var body: some View {
-        SportsChipBody(selected: selected, moving: moving, height: small ? 48 : 56,
+        SportsChipBody(selected: selected, height: small ? 48 : 56,
                        horizontalPadding: title == nil ? 18 : 24, action: action,
-                       onLongPress: onLongPress, onMove: onMove, onDone: onDone) { _ in
+                       onLongPress: onLongPress, focus: focus, focusID: focusID) { _ in
             HStack(spacing: 8) {
-                if let systemImage { Image(systemName: systemImage).font(.system(size: small ? 18 : 20, weight: .semibold)) }
+                if let systemImage {
+                    Image(systemName: systemImage).font(.system(size: small ? 18 : 20, weight: .semibold))
+                        .rotationEffect(.degrees(spinning ? 360 : 0))
+                        .animation(spinning ? .linear(duration: 1).repeatForever(autoreverses: false) : .default, value: spinning)
+                }
                 if let title { Text(title).font(.system(size: small ? 20 : 22, weight: selected ? .bold : .semibold)) }
             }
             .lineLimit(1)
@@ -874,6 +909,9 @@ struct SportsChipBody<Label: View>: View {
     var onLongPress: (() -> Void)? = nil
     var onMove: (MoveCommandDirection) -> Void = { _ in }
     var onDone: () -> Void = {}
+    /// The page's focus (Menu brings it back here).
+    var focus: FocusState<String?>.Binding? = nil
+    var focusID = ""
     @ViewBuilder let label: (Bool) -> Label
     @FocusState private var focused: Bool
     /// When the long press fired: the press's own release isn't a tap.
@@ -908,6 +946,7 @@ struct SportsChipBody<Label: View>: View {
         }
         .buttonStyle(PosterCardButtonStyle())
         .focused($focused)
+        .modifier(ExternalFocusBinding(binding: focus, id: focusID))
         .focusEffectDisabledIfAvailable()
         .simultaneousGesture(LongPressGesture(minimumDuration: 0.6).onEnded { _ in
             guard let onLongPress, !moving else { return }
@@ -1157,5 +1196,91 @@ struct SportsPeriodTable: View {
             }
             .padding(.top, 6)
         }
+    }
+}
+
+/// A chip in the move layer.
+struct SportsMoveItem: Identifiable, Hashable {
+    let id: String
+    let title: String
+    let league: League?
+}
+
+/// Moving a chip, a layer of its own over the page: the row of chips, the
+/// one moving marked; ◀ ▶ a place, ▲ to the front, ▼ to the end, Menu or
+/// OK done. Nothing else takes focus, so every press moves it. The OK
+/// press that opened it (released after the long press) isn't taken as
+/// "done".
+struct SportsMoveOverlay: View {
+    let movingID: String
+    /// The chips in their order now (asked again after each move).
+    let items: () -> [SportsMoveItem]
+    let onMove: (MoveCommandDirection) -> Void
+    let onDone: () -> Void
+    @ObservedObject private var settings = SportsSettings.shared
+    @ObservedObject private var store = SportsStore.shared
+    @State private var openedAt = Date()
+
+    var body: some View {
+        let list = items()
+        ZStack {
+            Color.black.opacity(0.82).ignoresSafeArea()
+            VStack(spacing: 34) {
+                SportsMoveHint()
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 16) {
+                            ForEach(list) { item in
+                                if item.id == movingID {
+                                    Button { finish() } label: { chip(item, moving: true) }
+                                        .buttonStyle(PosterCardButtonStyle())
+                                        .focusEffectDisabledIfAvailable()
+                                        .onMoveCommand(perform: onMove)
+                                        .onExitCommand(perform: onDone)
+                                        .id(item.id)
+                                } else {
+                                    chip(item, moving: false).id(item.id)
+                                }
+                            }
+                        }
+                        .padding(.horizontal, 80)
+                        .padding(.vertical, 30)
+                    }
+                    .scrollClipDisabledIfAvailable()
+                    .onChange(of: list.map(\.id)) { _, _ in
+                        withAnimation(.easeOut(duration: 0.18)) { proxy.scrollTo(movingID, anchor: .center) }
+                    }
+                    .onAppear { proxy.scrollTo(movingID, anchor: .center) }
+                }
+            }
+        }
+        .animation(.easeOut(duration: 0.18), value: list.map(\.id))
+    }
+
+    private func finish() {
+        // The release of the long press that opened the layer.
+        guard Date().timeIntervalSince(openedAt) > 0.9 else { return }
+        onDone()
+    }
+
+    private func chip(_ item: SportsMoveItem, moving: Bool) -> some View {
+        HStack(spacing: 10) {
+            if moving {
+                Image(systemName: "arrowtriangle.left.fill").font(.system(size: 16, weight: .bold))
+            }
+            if let league = item.league {
+                SportsLeagueLogo(league: league, logo: store.leagueLogos[league.id], size: 30)
+            }
+            Text(item.title).font(.system(size: 22, weight: moving ? .heavy : .semibold)).lineLimit(1)
+            if moving {
+                Image(systemName: "arrowtriangle.right.fill").font(.system(size: 16, weight: .bold))
+            }
+        }
+        .foregroundColor(moving ? .black : .white.opacity(0.75))
+        .padding(.horizontal, 22)
+        .frame(height: 58)
+        .background(Capsule().fill(moving ? Color.white : Color.white.opacity(0.1)))
+        .overlay(Capsule().strokeBorder(moving ? LiveTVTheme.accent : Color.white.opacity(0.14), lineWidth: moving ? 4 : 1))
+        .scaleEffect(moving ? 1.12 : 1)
     }
 }

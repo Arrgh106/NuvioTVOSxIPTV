@@ -1234,5 +1234,60 @@ check(fortuna?.contains("–") == false && fortuna?.contains("2013%E2%80%932019"
 check(SportsOpenLiga.logo("https://upload.wikimedia.org/wikipedia/commons/c/c0/Rot-Weiss_Essen.png")
       == "https://upload.wikimedia.org/wikipedia/commons/c/c0/Rot-Weiss_Essen.png", "logos: a clean link stays as it is")
 
+// Round 12: API-Football (17h)
+check(SportsAPIFootball.nameScore("TSG 1899 Hoffenheim II", "Hoffenheim II") == 1
+      && SportsAPIFootball.nameScore("SG Sonnenhof Großaspach", "Grossaspach") == 1
+      && SportsAPIFootball.nameScore("Hoffenheim II", "Hoffenheim") < 1, "api-football: club names alike, a second team apart")
+let afKickoff = Date(timeIntervalSince1970: 1_796_000_000)
+let afFixtures = [
+    SportsAPIFootball.Fixture(id: 1, homeID: 10, awayID: 11, home: "Hoffenheim II", away: "Rot-Weiss Essen", kickoff: afKickoff),
+    SportsAPIFootball.Fixture(id: 2, homeID: 12, awayID: 13, home: "MSV Duisburg", away: "Verl", kickoff: afKickoff),
+]
+let afMatch = SportsAPIFootball.match(home: "Rot-Weiss Essen", away: "TSG 1899 Hoffenheim II", kickoff: afKickoff.addingTimeInterval(600), in: afFixtures)
+check(afMatch?.fixture.id == 1 && afMatch?.swapped == true, "api-football: our game found, home and away the other way round")
+check(SportsAPIFootball.match(home: "Rot-Weiss Essen", away: "Hoffenheim II", kickoff: afKickoff.addingTimeInterval(4 * 3600), in: afFixtures) == nil,
+      "api-football: not another day's game")
+let afDetailJSON = """
+{"response":[{"fixture":{"id":1,"referee":"Tobias Welz, Germany","venue":{"name":"Stadion an der Hafenstraße","city":"Essen"}},
+ "teams":{"home":{"id":10,"name":"Hoffenheim II"},"away":{"id":11,"name":"Rot-Weiss Essen"}},
+ "goals":{"home":0,"away":2},
+ "events":[
+  {"time":{"elapsed":12,"extra":null},"team":{"id":11},"player":{"id":101,"name":"S. Telalovic"},"assist":{"id":102,"name":"M. Janssen"},"type":"Goal","detail":"Normal Goal"},
+  {"time":{"elapsed":30,"extra":null},"team":{"id":10},"player":{"id":201,"name":"A. Kerr"},"assist":{"id":null,"name":null},"type":"Card","detail":"Yellow Card"},
+  {"time":{"elapsed":45,"extra":2},"team":{"id":10},"player":{"id":202,"name":"B. Ozer"},"assist":{"id":null,"name":null},"type":"Goal","detail":"Own Goal"},
+  {"time":{"elapsed":70,"extra":null},"team":{"id":11},"player":{"id":103,"name":"J. Potocnik"},"assist":{"id":102,"name":"M. Janssen"},"type":"subst","detail":"Substitution 1"}
+ ],
+ "lineups":[
+  {"team":{"id":11,"name":"Rot-Weiss Essen"},"formation":"4-4-2","startXI":[
+    {"player":{"id":100,"name":"J. Golz","number":1,"pos":"G","grid":"1:1"}},
+    {"player":{"id":101,"name":"S. Telalovic","number":9,"pos":"F","grid":"4:1"}},
+    {"player":{"id":102,"name":"M. Janssen","number":10,"pos":"M","grid":"3:2"}}],
+   "substitutes":[{"player":{"id":103,"name":"J. Potocnik","number":20,"pos":"F","grid":null}}]}],
+ "statistics":[
+  {"team":{"id":10},"statistics":[{"type":"Ball Possession","value":"45%"},{"type":"Total Shots","value":8}]},
+  {"team":{"id":11},"statistics":[{"type":"Ball Possession","value":"55%"},{"type":"Total Shots","value":13}]}]}]}
+"""
+let afHome = SportsSide(team: TeamInfo(leagueId: "openligadb/bl3", id: "e", name: "Rot-Weiss Essen", fullName: "Rot-Weiss Essen", abbr: "RWE"),
+                        score: "2", record: nil, winner: true, home: true)
+let afAway = SportsSide(team: TeamInfo(leagueId: "openligadb/bl3", id: "h", name: "Hoffenheim II", fullName: "TSG 1899 Hoffenheim II", abbr: "TSG"),
+                        score: "0", record: nil, winner: false, home: false)
+let afDetail = SportsAPIFootball.parseDetail(Data(afDetailJSON.utf8), swapped: true, ourHome: afHome, ourAway: afAway)
+check(afDetail?.moments.map(\.kind) == [.goal, .yellow, .ownGoal, .sub], "api-football: goal, card, own goal, substitution")
+check(afDetail?.moments.first?.home == true && afDetail?.moments.first?.detail == "M. Janssen" && afDetail?.moments.first?.score == "1–0",
+      "api-football: our home team's goal with its assist and the score")
+check(afDetail?.moments[2].home == true && afDetail?.moments[2].score == "2–0", "api-football: an own goal counts for the other team")
+check(afDetail?.moments[3].player == "J. Potocnik" && afDetail?.moments[3].detail == "M. Janssen",
+      "api-football: who came on, who went off (whoever was on the pitch went off)")
+check(afDetail?.home?.formation == "4-4-2" && afDetail?.home?.starters.first(where: { $0.jersey == "9" })?.goals == 1
+      && afDetail?.home?.starters.first(where: { $0.jersey == "10" })?.subbedOff == "70'"
+      && afDetail?.home?.bench.first?.subbedOn == "70'" && afDetail?.away == nil, "api-football: our home team's line-up with what each did")
+check(afDetail?.stats.first?.home == "55%" && afDetail?.stats.first?.away == "45%" && afDetail?.referee == "Tobias Welz"
+      && afDetail?.venue == "Stadion an der Hafenstraße", "api-football: stats ours, the referee and the venue")
+check(SportsAPIFootball.error(Data(#"{"errors":{"plan":"Free plans do not have access to this season."},"response":[]}"#.utf8))?.contains("Free plans") == true
+      && SportsAPIFootball.error(Data(#"{"errors":[],"response":[]}"#.utf8)) == nil, "api-football: its complaints, none when there are none")
+let afTop = #"{"response":[{"player":{"id":5,"name":"L. Lobinger","photo":"https://media.api-sports.io/football/players/5.png"},"statistics":[{"team":{"name":"Viktoria Köln"},"goals":{"total":8,"assists":2}}]},{"player":{"id":6,"name":"S. Telalovic","photo":"p.png"},"statistics":[{"team":{"name":"Rot-Weiss Essen"},"goals":{"total":4,"assists":1}}]}]}"#
+check(SportsAPIFootball.leader(Data(afTop.utf8), team: "Rot-Weiss Essen", category: "Goals")?.name == "S. Telalovic"
+      && SportsAPIFootball.leader(Data(afTop.utf8), team: "Rot-Weiss Essen", category: "Assists")?.value == "1", "api-football: the team's top scorer and assists")
+
 print("\(passed) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)

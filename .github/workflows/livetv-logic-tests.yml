@@ -38,6 +38,7 @@ on:
       - 'tvosApp/NuvioTV/Sources/Core/LiveTV/SportsTeams.swift'
       - 'tvosApp/NuvioTV/Sources/Core/LiveTV/SportsVenues.swift'
       - 'tvosApp/NuvioTV/Sources/Core/LiveTV/SportsMoments.swift'
+      - 'tvosApp/NuvioTV/Sources/Core/LiveTV/SportsAPIFootball.swift'
       - 'Tests/LiveTVLogic/**'
       - '.github/workflows/livetv-logic-tests.yml'
   pull_request:
@@ -72,6 +73,7 @@ on:
       - 'tvosApp/NuvioTV/Sources/Core/LiveTV/SportsTeams.swift'
       - 'tvosApp/NuvioTV/Sources/Core/LiveTV/SportsVenues.swift'
       - 'tvosApp/NuvioTV/Sources/Core/LiveTV/SportsMoments.swift'
+      - 'tvosApp/NuvioTV/Sources/Core/LiveTV/SportsAPIFootball.swift'
       - 'Tests/LiveTVLogic/**'
 
 concurrency:
@@ -121,6 +123,7 @@ jobs:
             tvosApp/NuvioTV/Sources/Core/LiveTV/SportsTeams.swift \
             tvosApp/NuvioTV/Sources/Core/LiveTV/SportsVenues.swift \
             tvosApp/NuvioTV/Sources/Core/LiveTV/SportsMoments.swift \
+            tvosApp/NuvioTV/Sources/Core/LiveTV/SportsAPIFootball.swift \
             Tests/LiveTVLogic/main.swift \
             -o livetv-tests
           ./livetv-tests

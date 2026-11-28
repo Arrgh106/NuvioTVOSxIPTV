@@ -9,6 +9,9 @@ struct SportsSettingsView: View {
     @State private var showsLeagues = false
     @State private var showsTeams = false
     @State private var showsSports = false
+    @ObservedObject private var apiFootball = SportsAPIFootballStore.shared
+    /// What's typed; the saved key itself is never shown.
+    @State private var keyText = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
@@ -68,9 +71,41 @@ struct SportsSettingsView: View {
                     action: { showsTeams = true }
                 )
             }
+            apiFootballGroup
         }
         .sheet(isPresented: $showsLeagues) { SportsLeaguesPicker() }
         .sheet(isPresented: $showsTeams) { SportsTeamsPicker() }
         .sheet(isPresented: $showsSports) { SportsSportsPicker() }
+    }
+
+    /// API-Football (17h): your own free key (api-sports.io) for the 3.
+    /// Liga's cards, substitutions, line-ups, stats and top players.
+    private var apiFootballGroup: some View {
+        LiveTVSettingsRows.group(
+            title: "API-Football",
+            subtitle: L10n.string("livetv_sports_apifootball_subtitle",
+                                  fallback: "Your own free key from api-sports.io (100 requests a day): line-ups, cards, substitutions, stats and top players where ESPN has none (3. Liga). Only what you open is asked, and kept.")
+        ) {
+            LiveTVSettingsRows.textField(
+                title: L10n.string("livetv_sports_apifootball_key", fallback: "API Key"),
+                subtitle: apiFootball.hasKey ? L10n.string("livetv_sports_apifootball_saved", fallback: "Saved in the Keychain; type a new one to replace it.")
+                                             : L10n.string("livetv_sports_apifootball_get", fallback: "Sign up free at dashboard.api-football.com, then copy the key here."),
+                placeholder: apiFootball.hasKey ? "••••••••" : L10n.string("livetv_sports_apifootball_placeholder", fallback: "Key"),
+                text: Binding(get: { keyText }, set: { keyText = $0; apiFootball.setKey($0) }),
+                status: apiFootball.status, isSecure: true)
+            if apiFootball.hasKey {
+                LiveTVSettingsRows.action(
+                    title: L10n.string("livetv_sports_apifootball_check", fallback: "Check Key"),
+                    subtitle: L10n.string("livetv_sports_apifootball_check_detail", fallback: "Your plan and today's requests (doesn't count as one)."),
+                    value: apiFootball.remaining.map { L10n.format("livetv_sports_apifootball_left_format", fallback: "%d left today", $0) } ?? "",
+                    accentColor: accentColor,
+                    action: { Task { await apiFootball.check() } })
+                LiveTVSettingsRows.action(
+                    title: L10n.string("livetv_sports_apifootball_remove", fallback: "Remove Key"),
+                    subtitle: L10n.string("livetv_sports_apifootball_remove_detail", fallback: "Back to ESPN and OpenLigaDB only."),
+                    value: "", accentColor: accentColor,
+                    action: { keyText = ""; apiFootball.setKey("") })
+            }
+        }
     }
 }
