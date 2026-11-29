@@ -423,6 +423,8 @@ struct SportsJersey: View {
 /// at the sides. The whole width and height of the tab; the lists when the
 /// positions make no picture.
 struct SportsLineupView: View {
+    /// Clubs' names in your language (redraws when they arrive).
+    @ObservedObject private var names = SportsTeamNames.shared
     let lineups: [SportsLineup]
     let event: SportsEvent
     let league: League
@@ -495,7 +497,7 @@ struct SportsLineupView: View {
     }
 
     private func title(_ lineup: SportsLineup) -> String {
-        [side(lineup)?.team.name ?? lineup.team, lineup.formation].compactMap { $0 }.joined(separator: " · ")
+        [side(lineup).map { names.short($0.team) } ?? lineup.team, lineup.formation].compactMap { $0 }.joined(separator: " · ")
     }
 
     /// The substitutes, each with his shirt: the ones who came on first

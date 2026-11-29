@@ -150,7 +150,8 @@ enum SportsGuideMatch {
     }
 
     /// The channels for a game, best first: how sure, your favourites, the
-    /// better picture, the shorter name; eight at most.
+    /// better picture, the shorter name; 24 at most (your region's are
+    /// put first after, see `SportsChannelMatcher.channels(for:)`).
     static func ranked(_ hits: [Hit], names: [Int: String], favorites: Set<Int>) -> [Hit] {
         var best: [Int: Hit] = [:]
         for hit in hits where hit.score > (best[hit.channelID]?.score ?? 0) { best[hit.channelID] = hit }
@@ -160,6 +161,6 @@ enum SportsGuideMatch {
             let qa = quality(names[a.channelID] ?? ""), qb = quality(names[b.channelID] ?? "")
             let la = (names[a.channelID] ?? "").count, lb = (names[b.channelID] ?? "").count
             return (band(a.score), fa, a.score, qa, -la) > (band(b.score), fb, b.score, qb, -lb)
-        }.prefix(8).map { $0 }
+        }.prefix(24).map { $0 }
     }
 }

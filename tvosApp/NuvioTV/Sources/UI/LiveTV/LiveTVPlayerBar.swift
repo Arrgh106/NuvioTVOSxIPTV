@@ -99,7 +99,7 @@ struct LiveTVPlayerBar: View {
             // scores are hidden.
             if player.replay == nil, let game = SportsChannelMatcher.shared.game(onChannel: channel.streamID),
                !SportsSettings.shared.hides(game), game.hasScore, let home = game.home, let away = game.away {
-                Text("\(home.team.abbr.isEmpty ? home.team.name : home.team.abbr) \(home.score ?? "")–\(away.score ?? "") \(away.team.abbr.isEmpty ? away.team.name : away.team.abbr)"
+                Text("\(home.team.abbr.isEmpty ? SportsTeamNames.shared.short(home.team) : home.team.abbr) \(home.score ?? "")–\(away.score ?? "") \(away.team.abbr.isEmpty ? SportsTeamNames.shared.short(away.team) : away.team.abbr)"
                      + (game.status.map { " · " + SportsView.readable($0) } ?? ""))
                     .font(.system(size: LiveTVTheme.Font.badge, weight: .bold))
                     .monospacedDigit()

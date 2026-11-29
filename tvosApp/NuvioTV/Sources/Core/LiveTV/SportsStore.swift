@@ -16,6 +16,9 @@ final class SportsSettings: ObservableObject {
         static let hiddenSports = "livetv.sports.hiddenSports"
         static let hideOdds = "livetv.sports.hideOdds"
         static let leagueOrder = "livetv.sports.leagueOrder"
+        static let englishNames = "livetv.sports.englishTeamNames"
+        static let channelRegion = "livetv.sports.channelRegion"
+        static let preferredGroups = "livetv.sports.preferredChannelGroups"
     }
 
     /// Which scores show (17d): all, all but the live ones (results
@@ -58,9 +61,34 @@ final class SportsSettings: ObservableObject {
     /// Betting odds by a game (on unless turned off).
     @Published var showsOdds: Bool { didSet { ProfileSettings.current.set(!showsOdds, forKey: Key.hideOdds) } }
 
+    /// Clubs' names as the feeds give them (English), not in the Apple
+    /// TV's language.
+    @Published var englishTeamNames: Bool { didSet { ProfileSettings.current.set(englishTeamNames, forKey: Key.englishNames) } }
+
+    /// Where a game's channels come from (see `SportsChannelRegions`):
+    /// nil = the Apple TV's language; "" = all.
+    @Published var channelRegion: String? {
+        didSet { ProfileSettings.current.set(channelRegion, forKey: Key.channelRegion) }
+    }
+    /// Channel groups always first for a game (lower case).
+    @Published var preferredGroups: Set<String> {
+        didSet { ProfileSettings.current.set(Array(preferredGroups).sorted(), forKey: Key.preferredGroups) }
+    }
+
+    /// The channels' region in effect.
+    var effectiveChannelRegion: String { channelRegion ?? SportsChannelRegions.deviceChoice }
+
+    func togglePreferredGroup(_ name: String) {
+        let key = name.lowercased().trimmingCharacters(in: .whitespaces)
+        if preferredGroups.contains(key) { preferredGroups.remove(key) } else { preferredGroups.insert(key) }
+    }
+
     private init() {
         let store = ProfileSettings.current
         showsOdds = !store.bool(forKey: Key.hideOdds)
+        englishTeamNames = store.bool(forKey: Key.englishNames)
+        channelRegion = store.string(forKey: Key.channelRegion)
+        preferredGroups = Set(store.stringArray(forKey: Key.preferredGroups) ?? [])
         leagueOrder = store.stringArray(forKey: Key.leagueOrder) ?? []
         region = store.string(forKey: Key.region) ?? ""
         scoreMode = Self.scoreMode(store)
@@ -74,6 +102,9 @@ final class SportsSettings: ObservableObject {
     func reload() {
         let store = ProfileSettings.current
         showsOdds = !store.bool(forKey: Key.hideOdds)
+        englishTeamNames = store.bool(forKey: Key.englishNames)
+        channelRegion = store.string(forKey: Key.channelRegion)
+        preferredGroups = Set(store.stringArray(forKey: Key.preferredGroups) ?? [])
         leagueOrder = store.stringArray(forKey: Key.leagueOrder) ?? []
         region = store.string(forKey: Key.region) ?? ""
         scoreMode = Self.scoreMode(store)

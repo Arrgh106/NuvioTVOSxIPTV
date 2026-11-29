@@ -14738,7 +14738,7 @@ private struct LicensesAttributionsSheet: View {
         LicenseEntry(
             id: "openligadb",
             title: "OpenLigaDB",
-            body: "German football ESPN doesn't carry (the 3. Liga): matches, goals and tables. Data from api.openligadb.de.",
+            body: "German football ESPN doesn't carry (the 3. Liga): matches, goals and tables; German clubs' own names. Data from api.openligadb.de.",
             license: "OpenLigaDB (free, community data)"
         ),
         LicenseEntry(
@@ -14756,7 +14756,7 @@ private struct LicensesAttributionsSheet: View {
         LicenseEntry(
             id: "wikimedia",
             title: "Wikimedia Commons",
-            body: "Club logos of the 3. Liga, as OpenLigaDB links them, the logos of the leagues ESPN has none for, and the stadium photos behind the Sports pages (Wikipedia / Wikidata / Wikimedia Commons). Logos belong to their clubs and competitions; photos to their authors, under the license on each file's Commons page (mostly CC BY-SA).",
+            body: "Club logos of the 3. Liga, as OpenLigaDB links them, the logos of the leagues ESPN has none for, the stadium and player photos behind the Sports pages, and clubs' names in your language (Wikipedia / Wikidata, CC0 / Wikimedia Commons). Logos belong to their clubs and competitions; photos to their authors, under the license on each file's Commons page (mostly CC BY-SA).",
             license: "Per file on commons.wikimedia.org"
         ),
         LicenseEntry(

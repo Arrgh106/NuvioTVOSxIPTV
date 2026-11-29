@@ -9,6 +9,8 @@ struct SportsSettingsView: View {
     @State private var showsLeagues = false
     @State private var showsTeams = false
     @State private var showsSports = false
+    @State private var showsGroups = false
+    @State private var showsIcons = false
     @ObservedObject private var apiFootball = SportsAPIFootballStore.shared
     /// What's typed; the saved key itself is never shown.
     @State private var keyText = ""
@@ -49,6 +51,13 @@ struct SportsSettingsView: View {
                     isOn: $settings.showsOdds,
                     accentColor: accentColor
                 )
+                LiveTVSettingsRows.toggle(
+                    title: L10n.string("livetv_sports_english_names", fallback: "Team Names in English"),
+                    subtitle: L10n.string("livetv_sports_english_names_detail",
+                                          fallback: "Off: clubs are named in the Apple TV's language where known (German clubs from OpenLigaDB, others from Wikidata), else as ESPN names them."),
+                    isOn: $settings.englishTeamNames,
+                    accentColor: accentColor
+                )
                 LiveTVSettingsRows.action(
                     title: L10n.string("livetv_sports_sports_title", fallback: "Sports"),
                     subtitle: L10n.string("livetv_sports_sports_settings", fallback: "Which sports the Sports page shows, and in which order."),
@@ -71,12 +80,58 @@ struct SportsSettingsView: View {
                     action: { showsTeams = true }
                 )
             }
+            channelsGroup
             apiFootballGroup
         }
         .sheet(isPresented: $showsLeagues) { SportsLeaguesPicker() }
         .sheet(isPresented: $showsTeams) { SportsTeamsPicker() }
         .sheet(isPresented: $showsSports) { SportsSportsPicker() }
+        .sheet(isPresented: $showsGroups) { SportsChannelGroupsPicker() }
+        .sheet(isPresented: $showsIcons) { SportsIconPreview() }
     }
+
+    /// Your channels showing a game (17e): which region's first, which
+    /// groups always on top.
+    private var channelsGroup: some View {
+        LiveTVSettingsRows.group(
+            title: L10n.string("livetv_sports_channels_title", fallback: "Channels Showing a Game"),
+            subtitle: L10n.string("livetv_sports_channels_subtitle",
+                                  fallback: "Found in your own guide and channel names. A game lists your region's channels; the others are one press away.")
+        ) {
+            LiveTVSettingsRows.choice(
+                title: L10n.string("livetv_sports_channels_from", fallback: "Channels From"),
+                subtitle: L10n.string("livetv_sports_channels_from_detail",
+                                      fallback: "Told by the channel's name or group (\"DE: …\", \"UK | Sports\"). Channels that don't say go with the others."),
+                selection: Binding(get: { settings.channelRegion ?? Self.deviceChoice },
+                                   set: { settings.channelRegion = $0 == Self.deviceChoice ? nil : $0 }),
+                options: [Self.deviceChoice] + SportsChannelRegions.choices.map(\.code),
+                accentColor: accentColor,
+                optionLabel: { code in
+                    code == Self.deviceChoice
+                        ? L10n.format("livetv_sports_channels_device_format", fallback: "Apple TV: %@",
+                                      SportsChannelRegions.name(SportsChannelRegions.deviceChoice))
+                        : SportsChannelRegions.name(code)
+                }
+            )
+            LiveTVSettingsRows.action(
+                title: L10n.string("livetv_sports_preferred_groups", fallback: "Preferred Channel Groups"),
+                subtitle: L10n.string("livetv_sports_preferred_groups_detail",
+                                      fallback: "Their channels come first for every game, whatever their names say."),
+                value: settings.preferredGroups.isEmpty ? L10n.string("livetv_none", fallback: "None") : "\(settings.preferredGroups.count)",
+                accentColor: accentColor,
+                action: { showsGroups = true }
+            )
+            LiveTVSettingsRows.action(
+                title: L10n.string("livetv_sports_icon_preview", fallback: "Icon Preview"),
+                subtitle: L10n.string("livetv_sports_icon_preview_detail", fallback: "For a while: the symbols the chips could have, to choose from."),
+                value: "", accentColor: accentColor,
+                action: { showsIcons = true }
+            )
+        }
+    }
+
+    /// "The Apple TV's" in the choice (not stored).
+    private static let deviceChoice = "device"
 
     /// API-Football (17h): your own free key (api-sports.io) for the 3.
     /// Liga's cards, substitutions, line-ups, stats and top players.

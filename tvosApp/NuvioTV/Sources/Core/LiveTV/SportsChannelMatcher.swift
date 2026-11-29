@@ -12,12 +12,71 @@ final class SportsChannelMatcher: ObservableObject {
     @Published private(set) var matches: [String: [SportsGuideMatch.Hit]] = [:]
     @Published private(set) var running = false
 
+    /// Where each channel is from ("lang:de", "UK"…) and its group (lower
+    /// case), for your region and preferred groups.
+    private var regions: [Int: String] = [:]
+    private var groupNames: [Int: String] = [:]
     private var lastRun = Date.distantPast
     private var lastSignature = ""
     private var task: Task<Void, Never>?
 
-    /// The channels of a game.
-    func channels(for event: SportsEvent) -> [SportsGuideMatch.Hit] { matches[event.id] ?? [] }
+    /// The channels of a game, best first: your preferred groups, then
+    /// your region's, then the rest (each as sure, liked and sharp as
+    /// found).
+    func channels(for event: SportsEvent) -> [SportsGuideMatch.Hit] {
+        let hits = matches[event.id] ?? []
+        guard hits.count > 1 else { return hits }
+        let settings = SportsSettings.shared
+        let choice = settings.effectiveChannelRegion, groups = settings.preferredGroups
+        func rank(_ hit: SportsGuideMatch.Hit) -> Int {
+            if !groups.isEmpty, let group = groupNames[hit.channelID], groups.contains(group) { return 2 }
+            return !choice.isEmpty && SportsChannelRegions.includes(regions[hit.channelID], choice: choice) ? 1 : 0
+        }
+        return hits.enumerated().sorted { a, b in
+            let ra = rank(a.element), rb = rank(b.element)
+            return ra != rb ? ra > rb : a.offset < b.offset
+        }.map(\.element)
+    }
+
+    /// A game's channels split: yours (preferred groups, your region) and
+    /// the others, one press away. None of yours: all are shown.
+    func split(for event: SportsEvent) -> (mine: [SportsGuideMatch.Hit], others: [SportsGuideMatch.Hit]) {
+        let hits = channels(for: event)
+        let settings = SportsSettings.shared
+        let choice = settings.effectiveChannelRegion, groups = settings.preferredGroups
+        guard !choice.isEmpty || !groups.isEmpty else { return (hits, []) }
+        let mine = hits.filter { hit in
+            (groupNames[hit.channelID].map { groups.contains($0) } ?? false)
+                || (!choice.isEmpty && SportsChannelRegions.includes(regions[hit.channelID], choice: choice))
+        }
+        guard !mine.isEmpty else { return (hits, []) }
+        let kept = Set(mine.map(\.channelID))
+        return (mine, hits.filter { !kept.contains($0.channelID) })
+    }
+
+    /// The best channel to watch it on (your region's when there is one).
+    func best(for event: SportsEvent) -> SportsGuideMatch.Hit? { split(for: event).mine.first }
+
+    /// Hits with the same channel's copies together ("DAZN 1 4K", "DAZN 1
+    /// HD"): one entry each, its best copy first.
+    func copies(_ hits: [SportsGuideMatch.Hit]) -> [[SportsGuideMatch.Hit]] {
+        var order: [String] = []
+        var groups: [String: [SportsGuideMatch.Hit]] = [:]
+        for hit in hits {
+            let name = LiveTVStore.shared.channel(id: hit.channelID)?.originalName ?? ""
+            var key = SportsChannelRegions.copyKey(name)
+            if key.isEmpty { key = "#\(hit.channelID)" }
+            if groups[key] == nil { order.append(key) }
+            groups[key, default: []].append(hit)
+        }
+        return order.compactMap { groups[$0] }
+    }
+
+    /// Every channel group's name with channels (Settings → Sports →
+    /// Preferred Channel Groups).
+    func channelGroups() -> [String] {
+        LiveTVStore.shared.categoryGroups.filter { $0.count > 0 }.map(\.name)
+    }
 
     /// The game on a channel now (its score on the player's bar): a sure
     /// match whose programme runs now.
@@ -45,10 +104,18 @@ final class SportsChannelMatcher: ObservableObject {
         let channels = live.channels(inGroup: LiveTVGroup.allID)
         var byGuide: [String: [Int]] = [:]
         var names: [Int: String] = [:]
+        let groupTitles = Dictionary(live.categoryGroups.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+        var regionCodes: [Int: String] = [:]
+        var groupsByChannel: [Int: String] = [:]
         for channel in channels {
             names[channel.streamID] = channel.name
+            let group = channel.categoryID.flatMap { groupTitles[$0] }
+            if let group { groupsByChannel[channel.streamID] = group.lowercased().trimmingCharacters(in: .whitespaces) }
+            if let code = SportsChannelRegions.code(name: channel.originalName, group: group) { regionCodes[channel.streamID] = code }
             if let key = LiveTVGuide.shared.guideID(for: channel)?.lowercased() { byGuide[key, default: []].append(channel.streamID) }
         }
+        regions = regionCodes
+        groupNames = groupsByChannel
         let favorites = Set(live.favoriteIDs)
         let games: [SportsGuideMatch.Game] = events.compactMap { event in
             guard let league = SportsCatalog.league(event.leagueId), let home = event.home?.team, let away = event.away?.team else { return nil }

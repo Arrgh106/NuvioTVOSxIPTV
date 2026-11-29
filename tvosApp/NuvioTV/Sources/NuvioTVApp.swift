@@ -4590,8 +4590,13 @@ final class BackdropImageCache: @unchecked Sendable {
     }
 
     /// The decoded image when it is already in memory. Never downloads.
-    func cachedImage(for url: URL) -> UIImage? {
-        cache.object(forKey: url.absoluteString as NSString)
+    /// `maxPixelSize`: a small copy (logos), kept apart from the full one.
+    func cachedImage(for url: URL, maxPixelSize: CGFloat? = nil) -> UIImage? {
+        cache.object(forKey: Self.key(url, maxPixelSize) as NSString)
+    }
+
+    private static func key(_ url: URL, _ maxPixelSize: CGFloat?) -> String {
+        maxPixelSize.map { url.absoluteString + "#\(Int(ceil($0)))px" } ?? url.absoluteString
     }
 
     /// `minimumBytes` rejects error pages posing as artwork; small rating
@@ -4599,11 +4604,12 @@ final class BackdropImageCache: @unchecked Sendable {
     func image(
         for url: URL,
         priority: TaskPriority = .userInitiated,
-        minimumBytes: Int = 512
+        minimumBytes: Int = 512,
+        maxPixelSize: CGFloat? = nil
     ) async -> UIImage? {
-        let key = url.absoluteString
+        let key = Self.key(url, maxPixelSize)
         if let cached = cache.object(forKey: key as NSString) { return cached }
-        let pixelSize = Self.maxPixelSize
+        let pixelSize = min(maxPixelSize ?? Self.maxPixelSize, Self.maxPixelSize)
         let task: Task<UIImage?, Never> = lock.withLock {
             if let pending = inFlight[key] { return pending }
             let task = Task.detached(priority: priority) { [weak self] () -> UIImage? in

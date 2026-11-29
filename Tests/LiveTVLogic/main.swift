@@ -1331,5 +1331,61 @@ check(gmRanked.map(\.channelID) == [2, 1, 3], "channels: the surest and best pic
 check(SportsMoments.hexColor("00cc00") == 0xFF00CC00 && SportsMoments.hexColor("#FFFFFF") == 0xFFFFFFFF && SportsMoments.hexColor("x") == nil,
       "kits: the feed's colours")
 
+// Round 15: logo links, channels' regions, clubs' names
+let hansa = "https://upload.wikimedia.org/wikipedia/commons/thumb/8/8f/F.C._Hansa_Rostock_Logo.svg/960px-F.C._Hansa_Rostock_Logo.svg.png"
+check(SportsOpenLiga.clean(hansa + "?utm_source=de.wikipedia.org&utm_campaign=parser&utm_content=thumbnail") == hansa,
+      "logos: a link's tracking dropped, not encoded into the file's name")
+check(SportsOpenLiga.clean("https://example.org/a.png?width=100&utm_x=1") == "https://example.org/a.png?width=100",
+      "logos: a link's own query kept")
+check(SportsOpenLiga.thumbnail(hansa, pixels: 92).hasSuffix("/120px-F.C._Hansa_Rostock_Logo.svg.png")
+      && SportsOpenLiga.thumbnail(hansa, pixels: 400).hasSuffix("/500px-F.C._Hansa_Rostock_Logo.svg.png"),
+      "logos: Wikimedia's thumbnail about the size shown")
+let smallThumb = "https://upload.wikimedia.org/wikipedia/commons/thumb/8/89/X.svg/120px-X.svg.png"
+check(SportsOpenLiga.thumbnail(smallThumb, pixels: 400) == smallThumb
+      && SportsOpenLiga.thumbnail("https://upload.wikimedia.org/wikipedia/commons/c/c0/Rot-Weiss_Essen.png", pixels: 92)
+          == "https://upload.wikimedia.org/wikipedia/commons/c/c0/Rot-Weiss_Essen.png",
+      "logos: never wider than given, files as they are")
+check(SportsChannelRegions.code(name: "SKYGO: DAZN 1 4K", group: "DE| SKY GO SPORT VIP") == "lang:de"
+      && SportsChannelRegions.code(name: "PT: DAZN 1 4K", group: "PT| SPORT") == "lang:pt"
+      && SportsChannelRegions.code(name: "BR: SPORTV HD", group: nil) == "lang:pt"
+      && SportsChannelRegions.code(name: "[UK] Sky Sports Main Event", group: nil) == "UK",
+      "channels: where they're from, by their names and groups")
+check(SportsChannelRegions.code(name: "DE: Sky Sport 1", group: "PT| MIX") == "lang:de",
+      "channels: the name says it before the group")
+check(SportsChannelRegions.code(name: "4K: ZIGGO SPORT", group: "4K | SPORTS") == nil,
+      "channels: one that doesn't say")
+check(SportsChannelRegions.includes("UK", choice: "EN") && !SportsChannelRegions.includes("lang:pt", choice: "lang:de")
+      && !SportsChannelRegions.includes(nil, choice: "lang:de") && SportsChannelRegions.includes(nil, choice: ""),
+      "channels: a region chosen")
+check(SportsChannelRegions.choice(language: "de-DE") == "lang:de" && SportsChannelRegions.choice(language: "en-GB") == "EN",
+      "channels: the Apple TV's language as the region")
+check(SportsChannelRegions.copyKey("DE: DAZN 1 HD") == "de dazn 1" && SportsChannelRegions.copyKey("DE: DAZN 1 RAW (WEB 1080)") == "de dazn 1"
+      && SportsChannelRegions.copyKey("PT: DAZN 1 4K") == "pt dazn 1",
+      "channels: a channel's copies together, another country's apart")
+let clubs: [SportsTeamNaming.Name] = [
+    .init(full: "1. FC Köln", short: "Köln"), .init(full: "Fortuna Köln", short: "Fortuna Köln"),
+    .init(full: "Viktoria Köln", short: "Viktoria Köln"), .init(full: "FC Bayern München", short: "Bayern"),
+    .init(full: "VfB Stuttgart II", short: "Stuttgart II"), .init(full: "VfB Stuttgart", short: "Stuttgart"),
+    .init(full: "Eintracht Frankfurt", short: "Frankfurt"), .init(full: "FSV Frankfurt", short: "FSV"),
+]
+check(SportsTeamNaming.germanName(fullName: "FC Cologne", name: "Cologne", in: clubs)?.full == "1. FC Köln"
+      && SportsTeamNaming.germanName(fullName: "Bayern Munich", name: "Bayern", in: clubs)?.full == "FC Bayern München",
+      "names: German clubs as OpenLigaDB names them")
+check(SportsTeamNaming.germanName(fullName: "VfB Stuttgart", name: "Stuttgart", in: clubs)?.full == "VfB Stuttgart"
+      && SportsTeamNaming.germanName(fullName: "Eintracht Frankfurt", name: "Frankfurt", in: clubs)?.full == "Eintracht Frankfurt"
+      && SportsTeamNaming.germanName(fullName: "Inter Milan", name: "Inter", in: clubs) == nil,
+      "names: never the second team, the closest club, none for others")
+let olTeams = Data(#"[{"teamName":"FC Schalke 04","shortName":"S04"},{"teamName":"Hamburger SV","shortName":"HSV"}]"#.utf8)
+let parsedClubs = SportsTeamNaming.parseOpenLigaTeams(olTeams)
+check(parsedClubs.count == 2 && parsedClubs[0].short == nil && parsedClubs[1].short == "HSV",
+      "names: OpenLigaDB's clubs, codes with digits aren't names")
+check(SportsTeamNaming.short(found: .init(full: "1. FC Köln", short: nil), espnFull: "FC Cologne", espnShort: "Cologne") == "Köln"
+      && SportsTeamNaming.short(found: .init(full: "FC Bayern München", short: nil), espnFull: "Bayern Munich", espnShort: "Bayern") == "Bayern",
+      "names: a short name in the language")
+let wikidataLabels = Data(#"{"entities":{"Q1":{"labels":{"it":{"value":"Milano"}},"claims":{"P31":[{"mainsnak":{"datavalue":{"value":{"id":"Q515"}}}}]}},"Q2":{"labels":{"it":{"value":"FC Internazionale Milano"}},"claims":{"P31":[{"mainsnak":{"datavalue":{"value":{"id":"Q476028"}}}}],"P1813":[{"mainsnak":{"datavalue":{"value":{"text":"Inter","language":"it"}}}}]}}}}"#.utf8)
+let wikidataName = SportsTeamNaming.clubName(wikidataLabels, ids: ["Q1", "Q2"], language: "it")
+check(wikidataName?.full == "FC Internazionale Milano" && wikidataName?.short == "Inter",
+      "names: Wikidata's name of a club, never a town's")
+
 print("\(passed) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)

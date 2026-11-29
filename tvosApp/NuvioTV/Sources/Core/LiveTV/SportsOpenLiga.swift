@@ -39,12 +39,35 @@ enum SportsOpenLiga {
 
     /// A link with its path encoded one way: OpenLigaDB sends some half
     /// encoded ("…2013–2019%2C_2026–.svg"), which doesn't load.
+    /// Its query is kept apart (an encoded "?" names another file): tracking
+    /// ("utm_…") dropped, the rest kept as it was.
     static func clean(_ link: String) -> String {
         guard let scheme = link.range(of: "://"),
               let slash = link[scheme.upperBound...].firstIndex(of: "/") else { return link }
-        let head = link[..<slash], path = String(link[slash...])
+        let head = link[..<slash]
+        var path = String(link[slash...])
+        var query = ""
+        if let mark = path.firstIndex(of: "?") {
+            let kept = path[path.index(after: mark)...].split(separator: "&").filter { !$0.lowercased().hasPrefix("utm_") }
+            query = kept.isEmpty ? "" : "?" + kept.joined(separator: "&")
+            path = String(path[..<mark])
+        }
         let plain = path.removingPercentEncoding ?? path
-        return head + (plain.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? path)
+        return String(head) + (plain.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? path) + query
+    }
+
+    /// A Wikimedia thumbnail no wider than needed: "…/960px-Logo.svg.png"
+    /// asked as "…/120px-Logo.svg.png" (Wikimedia's own sizes: 120, 250,
+    /// 500); never wider than the one given (the file may be no bigger).
+    /// Other links as they are.
+    static func thumbnail(_ link: String, pixels: Int) -> String {
+        guard link.contains("upload.wikimedia.org/"), link.contains("/thumb/"),
+              let slash = link.lastIndex(of: "/") else { return link }
+        let file = link[link.index(after: slash)...]
+        guard let px = file.range(of: "px-"), let given = Int(file[..<px.lowerBound]) else { return link }
+        let wanted = pixels <= 120 ? 120 : (pixels <= 250 ? 250 : 500)
+        guard wanted < given else { return link }
+        return String(link[...slash]) + "\(wanted)" + String(file[px.lowerBound...])
     }
 
     private typealias JSON = [String: Any]

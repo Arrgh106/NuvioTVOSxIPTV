@@ -115,13 +115,23 @@ struct SportsTeamsPicker: View {
         }
     }
 
-    /// A table's teams A to Z, each once (divisions list a team once each).
-    private static func teams(_ table: SportsStandings, league: League) -> [TeamInfo] {
-        var seen: Set<String> = []
-        return table.groups.flatMap(\.rows)
-            .filter { seen.insert($0.id).inserted }
-            .map { $0.team(in: league) }
-            .sorted { $0.fullName.localizedCaseInsensitiveCompare($1.fullName) == .orderedAscending }
+    /// A table's teams A to Z, each once (divisions list a team once each);
+    /// sorted once per table, not on every redraw while scrolling.
+    @MainActor private static var sortedTeams: [String: (signature: String, teams: [TeamInfo])] = [:]
+
+    @MainActor private static func teams(_ table: SportsStandings, league: League) -> [TeamInfo] {
+        let rows = table.groups.flatMap(\.rows)
+        let signature = "\(rows.count)|\(rows.first?.id ?? "")|\(rows.last?.id ?? "")|\(SportsTeamNames.shared.revision)"
+        if let kept = sortedTeams[league.id], kept.signature == signature { return kept.teams }
+        return TVHomeDebugTrace.measure("sports.teamsPicker.sort \(league.id) rows=\(rows.count)", thresholdMs: 8) {
+            var seen: Set<String> = []
+            let teams = rows
+                .filter { seen.insert($0.id).inserted }
+                .map { $0.team(in: league) }
+                .sorted { SportsTeamNames.shared.full($0).localizedCaseInsensitiveCompare(SportsTeamNames.shared.full($1)) == .orderedAscending }
+            sortedTeams[league.id] = (signature, teams)
+            return teams
+        }
     }
 
     private func toggle<T: Hashable>(_ set: inout Set<T>, _ value: T) {
@@ -132,6 +142,8 @@ struct SportsTeamsPicker: View {
 /// A team you can follow: its logo, name and league, and its star (filled
 /// when followed). Pressing it follows or unfollows.
 struct SportsTeamRow: View {
+    /// Clubs' names in your language (redraws when they arrive).
+    @ObservedObject private var names = SportsTeamNames.shared
     let team: TeamInfo
     let subtitle: String
     @ObservedObject private var settings = SportsSettings.shared
@@ -144,7 +156,7 @@ struct SportsTeamRow: View {
         } label: {
             LiveTVSettingsRows.rowShell(isFocused: focused, accentColor: LiveTVTheme.accent) {
                 SportsTeamLogo(team: team, size: 46)
-                LiveTVSettingsRows.rowText(title: team.fullName.isEmpty ? team.name : team.fullName, subtitle: subtitle)
+                LiveTVSettingsRows.rowText(title: names.full(team), subtitle: subtitle)
                 Spacer(minLength: 24)
                 Image(systemName: on ? "star.fill" : "star")
                     .font(.system(size: 26, weight: .bold))
@@ -279,11 +291,23 @@ struct SportsMoveButton: View {
     }
 }
 
+enum SportsImageSize {
+    /// A shown size's bucket (128, 256, 512 pixels), so sizes close
+    /// together share one decoded copy.
+    static func bucket(_ points: CGFloat) -> CGFloat {
+        let wanted = points * 2
+        return wanted <= 128 ? 128 : (wanted <= 256 ? 256 : 512)
+    }
+}
+
 /// A picture from the app's image cache (Nuvio's own, kept in memory): a
 /// row scrolled back into view shows it at once, without asking again.
 struct SportsImage<Placeholder: View>: View {
     let url: URL?
     var fill = false
+    /// Decoded no bigger than this (pixels): a logo the size it's shown,
+    /// not a 960-pixel picture held in memory for a 46-point disc.
+    var pixels: CGFloat? = nil
     @ViewBuilder let placeholder: Placeholder
     @State private var loaded: Loaded?
 
@@ -294,7 +318,7 @@ struct SportsImage<Placeholder: View>: View {
 
     var body: some View {
         let image = loaded.flatMap { $0.url == url ? $0.image : nil }
-            ?? url.flatMap { BackdropImageCache.shared.cachedImage(for: $0) }
+            ?? url.flatMap { BackdropImageCache.shared.cachedImage(for: $0, maxPixelSize: pixels) }
         Group {
             if let image {
                 Image(uiImage: image).resizable().aspectRatio(contentMode: fill ? .fill : .fit)
@@ -303,8 +327,8 @@ struct SportsImage<Placeholder: View>: View {
             }
         }
         .task(id: url) {
-            guard let url, BackdropImageCache.shared.cachedImage(for: url) == nil else { return }
-            if let image = await BackdropImageCache.shared.image(for: url, minimumBytes: 0) {
+            guard let url, BackdropImageCache.shared.cachedImage(for: url, maxPixelSize: pixels) == nil else { return }
+            if let image = await BackdropImageCache.shared.image(for: url, minimumBytes: 0, maxPixelSize: pixels) {
                 loaded = Loaded(url: url, image: image)
             }
         }

@@ -7,6 +7,8 @@ import SwiftUI
 /// 30 s while the game is on. Before kick-off (or with Hide Scores) only
 /// what tells nothing of the result.
 struct SportsGamePage: View {
+    /// Clubs' names in your language (redraws when they arrive).
+    @ObservedObject private var names = SportsTeamNames.shared
     let eventID: String
 
     @ObservedObject private var store = SportsStore.shared
@@ -20,6 +22,8 @@ struct SportsGamePage: View {
     @ObservedObject private var matcher = SportsChannelMatcher.shared
     /// Several channels show it: which one.
     @State private var choosingChannel = false
+    /// The other regions' channels opened in the choice.
+    @State private var showingOthers = false
     @Namespace private var focusSpace
 
     enum Tab: String, CaseIterable, Identifiable {
@@ -192,13 +196,20 @@ struct SportsGamePage: View {
     /// several; the page closes and Live TV plays it.
     @ViewBuilder
     private func watchButton(_ event: SportsEvent) -> some View {
-        let hits = matcher.channels(for: event)
-        let channels = hits.compactMap { LiveTVStore.shared.channel(id: $0.channelID) }
-        if let first = channels.first {
+        let live = LiveTVStore.shared
+        let split = matcher.split(for: event)
+        // One entry per channel (its copies together), yours first; the
+        // other regions' one press away.
+        let mine = matcher.copies(split.mine), others = matcher.copies(split.others)
+        let shown = mine + (showingOthers ? others : [])
+        // Zapping in the player: the entries in order, each with its copies.
+        let all = (mine + others).flatMap { $0 }.map(\.channelID)
+        if let firstHit = split.mine.first, let first = live.channel(id: firstHit.channelID) {
+            let entries = mine.count + others.count
             SportsChip(title: L10n.format("livetv_sports_watch_on_format", fallback: "Watch on %@", first.name)
-                       + (channels.count > 1 ? "  +\(channels.count - 1)" : ""),
+                       + (entries > 1 ? "  +\(entries - 1)" : ""),
                        systemImage: "play.fill", selected: false) {
-                if channels.count > 1 { choosingChannel = true } else { watch(first.streamID, all: channels.map(\.streamID)) }
+                if entries > 1 || split.mine.count > 1 { choosingChannel = true } else { watch(first.streamID, all: all) }
             }
             .padding(.vertical, 4)
             .liveTVPicker(isPresented: $choosingChannel) {
@@ -206,14 +217,33 @@ struct SportsGamePage: View {
                     title: L10n.string("livetv_sports_watch_title", fallback: "Watch on"),
                     subtitle: L10n.string("livetv_sports_watch_detail", fallback: "Your channels showing this game, best first."),
                     systemImage: "play.tv",
-                    options: zip(hits, channels).map { hit, channel in
-                        LiveTVPickerOption(id: String(channel.streamID), title: channel.name + (hit.title.map { " · " + $0 } ?? ""))
-                    },
+                    options: shown.compactMap { copies in Self.option(copies, live: live) }
+                        + (others.isEmpty || showingOthers ? [] : [LiveTVPickerOption(
+                            id: Self.othersID,
+                            title: L10n.format("livetv_sports_other_regions_format", fallback: "Other Regions (+%d)", others.count),
+                            subtitle: L10n.string("livetv_sports_other_regions_detail", fallback: "Channels from other countries showing it"),
+                            systemImage: "globe")]),
                     selected: "",
-                    onPick: { id in if let channelID = Int(id) { watch(channelID, all: channels.map(\.streamID)) } },
-                    onClose: { choosingChannel = false })
+                    onPick: { id in
+                        if id == Self.othersID { showingOthers = true } else if let channelID = Int(id) { watch(channelID, all: all) }
+                    },
+                    onClose: { choosingChannel = false; showingOthers = false })
             }
         }
+    }
+
+    private static let othersID = "__others__"
+
+    /// A channel's entry: its best copy, what the guide says, its other
+    /// copies (they follow it when zapping).
+    private static func option(_ copies: [SportsGuideMatch.Hit], live: LiveTVStore) -> LiveTVPickerOption? {
+        guard let best = copies.first, let channel = live.channel(id: best.channelID) else { return nil }
+        let more = copies.dropFirst().compactMap { live.channel(id: $0.channelID)?.name }
+        var lines: [String] = []
+        if let title = best.title { lines.append(title) }
+        if !more.isEmpty { lines.append(L10n.format("livetv_sports_also_on_format", fallback: "Also: %@", more.joined(separator: ", "))) }
+        return LiveTVPickerOption(id: String(channel.streamID), title: channel.name,
+                                  subtitle: lines.isEmpty ? nil : lines.joined(separator: " · "))
     }
 
     private func watch(_ channelID: Int, all: [Int]) {
@@ -536,7 +566,7 @@ struct SportsGamePage: View {
         if settings.showsOdds, let odds = event.odds ?? extras.odds, !odds.isEmpty, let sport = league?.sport {
             let us = settings.showsBroadcasts
             let sides = event.ordered(sport)
-            let parts = sides.map { "\($0.team.name) " + SportsOdds.text($0.home ? odds.home : odds.away, us: us) }
+            let parts = sides.map { "\(names.short($0.team)) " + SportsOdds.text($0.home ? odds.home : odds.away, us: us) }
             let draw = odds.draw.map { [L10n.string("livetv_sports_draw", fallback: "Draw") + " " + SportsOdds.text($0, us: us)] } ?? []
             lines.append(("chart.bar", L10n.string("livetv_sports_odds_title", fallback: "Odds"),
                           (parts.count == 2 ? [parts[0]] + draw + [parts[1]] : parts).joined(separator: " · ")))
@@ -547,7 +577,7 @@ struct SportsGamePage: View {
         for side in event.ordered(league?.sport ?? .football) {
             let parts = [side.record ?? side.team.record, table?.placeText(side.team.id)].compactMap { $0 }
             if !parts.isEmpty {
-                lines.append(("shield", side.team.fullName.isEmpty ? side.team.name : side.team.fullName, parts.joined(separator: " · ")))
+                lines.append(("shield", names.full(side.team), parts.joined(separator: " · ")))
             }
         }
         return VStack(alignment: .leading, spacing: 0) {

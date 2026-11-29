@@ -11,8 +11,6 @@ struct SportsView: View {
     /// Your channels showing the games (17e).
     @ObservedObject private var matcher = SportsChannelMatcher.shared
     @State private var sport: Sport?
-    /// Only games on your channels (the chip "On My Channels").
-    @State private var onMyChannels = false
     /// My Teams, the day's games, or the tables (17d, as Android's chips).
     @State private var page: Page = .events
     @State private var liveOnly = false
@@ -50,8 +48,7 @@ struct SportsView: View {
     private var shown: [(league: League, events: [SportsEvent])] {
         allGames.compactMap { item in
             guard sport == nil || item.league.sport == sport else { return nil }
-            var events = liveOnly ? item.events.filter { $0.state == .live } : item.events
-            if onMyChannels { events = events.filter { !matcher.channels(for: $0).isEmpty } }
+            let events = liveOnly ? item.events.filter { $0.state == .live } : item.events
             return events.isEmpty ? nil : (item.league, events)
         }
     }
@@ -204,11 +201,6 @@ struct SportsView: View {
                         page = .events
                         liveOnly.toggle()
                     }
-                    SportsChip(title: L10n.string("livetv_sports_on_my_channels", fallback: "On My Channels"), systemImage: "tv",
-                               selected: page == .events && onMyChannels, focus: $chipFocus, focusID: "page.channels") {
-                        page = .events
-                        onMyChannels.toggle()
-                    }
                     SportsChip(title: "🏆 " + L10n.string("livetv_sports_tables", fallback: "Tables"), selected: page == .tables,
                                focus: $chipFocus, focusID: "page.tables") {
                         page = .tables
@@ -216,6 +208,8 @@ struct SportsView: View {
                     }
                     // Still while a sport chip moves.
                     .disabled(movingSport != nil)
+                    // The fixed chips apart from the sports you can move.
+                    SportsChipDivider()
                     // Your sports, in your order (Settings → Sports).
                     let shownSports = settings.visibleSports.filter { sports.contains($0) }
                     ForEach(shownSports, id: \.self) { item in
@@ -235,6 +229,11 @@ struct SportsView: View {
             }
             .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.95),
                                          .init(color: .clear, location: 1)], startPoint: .leading, endPoint: .trailing))
+            // On a sport: how to move it (in the row's own space, nothing moves).
+            .overlay(alignment: .bottomTrailing) {
+                SportsMoveTip(shown: chipFocus?.hasPrefix("sport.") == true && movingSport == nil)
+                    .padding(.trailing, 90)
+            }
             Spacer(minLength: 12)
             Group {
                 SportsChip(systemImage: "arrow.clockwise", selected: false, spinning: store.pending > 0) { store.refresh() }
@@ -488,6 +487,8 @@ struct SportsView: View {
 /// A game: the league and when on top, then each team on its colour with
 /// its logo, name and score; a time bar while it's on.
 struct SportsGameCard: View {
+    /// Clubs' names in your language (redraws when they arrive).
+    @ObservedObject private var names = SportsTeamNames.shared
     let event: SportsEvent
     let league: League
     let width: CGFloat
@@ -509,18 +510,14 @@ struct SportsGameCard: View {
                         .font(.system(size: 18, weight: .semibold))
                         .lineLimit(1)
                     Spacer()
-                    // Your channel (17e), else ESPN's (the US and Canada's).
-                    if let mine = SportsChannelMatcher.shared.channels(for: event).first,
-                       let channel = LiveTVStore.shared.channel(id: mine.channelID) {
-                        Label(channel.name, systemImage: "tv")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundColor(.white.opacity(0.85))
-                            .lineLimit(1)
-                    } else if SportsSettings.shared.showsBroadcasts, let tv = event.broadcasts.first {
-                        Text(tv)
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundColor(.white.opacity(0.7))
-                            .lineLimit(1)
+                    // On your channels (17e) or ESPN's (the US and Canada's): the
+                    // sign only; which ones the panel and the game's page say.
+                    if !SportsChannelMatcher.shared.channels(for: event).isEmpty
+                        || (SportsSettings.shared.showsBroadcasts && !event.broadcasts.isEmpty) {
+                        Image(systemName: "tv")
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundColor(.white.opacity(0.8))
+                            .accessibilityLabel(L10n.string("livetv_sports_on_tv", fallback: "On TV"))
                     }
                 }
                 .padding(.horizontal, 14)
@@ -590,7 +587,7 @@ struct SportsGameCard: View {
         let won = showScore && event.state == .post && side.winner
         return HStack(spacing: 12) {
             SportsTeamLogo(team: side.team, size: 40)
-            Text(side.team.name)
+            Text(names.short(side.team))
                 .font(.system(size: 22, weight: .bold))
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
@@ -622,7 +619,7 @@ struct SportsTeamLogo: View {
         ZStack {
             Circle().fill(Color.white.opacity(0.92))
             if let url = SportsTeamLogo.url(team.logo, size: size) {
-                SportsImage(url: url) { initials }
+                SportsImage(url: url, pixels: SportsImageSize.bucket(size)) { initials }
                     .padding(size * 0.14)
             } else {
                 initials
@@ -641,6 +638,10 @@ struct SportsTeamLogo: View {
     /// ESPN's logos at the size shown (its own resizer).
     static func url(_ link: String?, size: CGFloat) -> URL? {
         guard let link, let url = URL(string: link) else { return nil }
+        // Wikimedia's (OpenLigaDB's logos): a thumbnail about the size shown.
+        if url.host == "upload.wikimedia.org" {
+            return URL(string: SportsOpenLiga.thumbnail(link, pixels: Int(size * 2))) ?? url
+        }
         guard url.host?.hasSuffix("espncdn.com") == true else { return url }
         let pixels = Int(size * 2)
         return URL(string: "https://a.espncdn.com/combiner/i?img=\(url.path)&w=\(pixels)&h=\(pixels)") ?? url
@@ -1064,7 +1065,7 @@ struct SportsLeagueLogo: View {
             if let url = ((logo?.isEmpty == false ? logo : nil) ?? league.logo).flatMap(URL.init(string:)) {
                 ZStack {
                     Circle().fill(Color(white: 0.13))
-                    SportsImage(url: url) { badge }
+                    SportsImage(url: url, pixels: SportsImageSize.bucket(size)) { badge }
                         .padding(size * 0.15)
                 }
             } else {
@@ -1124,6 +1125,8 @@ enum SportsColors {
 /// The two teams big: logo, name, record, and the score (or kick-off)
 /// between them.
 struct SportsMatchup: View {
+    /// Clubs' names in your language (redraws when they arrive).
+    @ObservedObject private var names = SportsTeamNames.shared
     let event: SportsEvent
     let league: League
     let hideScores: Bool
@@ -1168,7 +1171,7 @@ struct SportsMatchup: View {
                             .offset(x: 4, y: -2)
                     }
                 }
-            Text(side.team.fullName.isEmpty ? side.team.name : side.team.fullName)
+            Text(names.full(side.team))
                 .font(.system(size: 24 * max(1, logoSize / 110 * 0.9), weight: .bold))
                 .multilineTextAlignment(.center)
                 .lineLimit(2)
@@ -1190,6 +1193,8 @@ struct SportsMatchup: View {
 
 /// Score per period, when the feed has it.
 struct SportsPeriodTable: View {
+    /// Clubs' names in your language (redraws when they arrive).
+    @ObservedObject private var names = SportsTeamNames.shared
     let event: SportsEvent
     let league: League
 
@@ -1200,7 +1205,7 @@ struct SportsPeriodTable: View {
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(Array(sides.enumerated()), id: \.offset) { _, side in
                     HStack(spacing: 0) {
-                        Text(side.team.abbr.isEmpty ? side.team.name : side.team.abbr)
+                        Text(side.team.abbr.isEmpty ? names.short(side.team) : side.team.abbr)
                             .font(.system(size: 20, weight: .bold))
                             .frame(width: 90, alignment: .leading)
                         ForEach(0..<count, id: \.self) { index in
@@ -1376,8 +1381,10 @@ struct SportsWatchLine: View {
     @ObservedObject private var matcher = SportsChannelMatcher.shared
 
     var body: some View {
-        let hits = matcher.channels(for: event)
-        if let first = hits.first, let channel = LiveTVStore.shared.channel(id: first.channelID) {
+        // Your region's best, how many more channels (their copies as one).
+        let split = matcher.split(for: event)
+        let entries = matcher.copies(split.mine).count + matcher.copies(split.others).count
+        if let first = split.mine.first, let channel = LiveTVStore.shared.channel(id: first.channelID) {
             HStack(spacing: 10) {
                 LiveTVLogo(url: channel.logoURL.flatMap(URL.init(string:)))
                     .frame(width: 40, height: 40)
@@ -1387,13 +1394,39 @@ struct SportsWatchLine: View {
                         Text(title).font(.system(size: 15)).foregroundColor(.white.opacity(0.6)).lineLimit(1)
                     }
                 }
-                if hits.count > 1 {
-                    Text("+\(hits.count - 1)")
+                if entries > 1 {
+                    Text("+\(entries - 1)")
                         .font(.system(size: 16, weight: .heavy))
                         .padding(.horizontal, 8).padding(.vertical, 2)
                         .background(Capsule().fill(Color.white.opacity(0.15)))
                 }
             }
         }
+    }
+}
+
+/// The line between the fixed chips and the ones you can move.
+struct SportsChipDivider: View {
+    var body: some View {
+        Capsule()
+            .fill(Color.white.opacity(0.3))
+            .frame(width: 3, height: 40)
+            .padding(.horizontal, 8)
+            .accessibilityHidden(true)
+    }
+}
+
+/// "Hold OK to move", under a chip you can move while it has focus.
+struct SportsMoveTip: View {
+    let shown: Bool
+
+    var body: some View {
+        Label(L10n.string("livetv_sports_hold_to_move", fallback: "Hold OK to move"), systemImage: "hand.tap")
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundColor(.white.opacity(0.6))
+            .opacity(shown ? 1 : 0)
+            .animation(.easeInOut(duration: 0.2), value: shown)
+            .offset(y: 6)
+            .allowsHitTesting(false)
     }
 }

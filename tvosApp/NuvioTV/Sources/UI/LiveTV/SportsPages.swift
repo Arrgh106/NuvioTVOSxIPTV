@@ -5,6 +5,8 @@ import SwiftUI
 /// results and coming games, opening on the next one. Teams are chosen in
 /// one place (Edit My Teams, Settings → Sports).
 struct SportsMyTeamsView: View {
+    /// Clubs' names in your language (redraws when they arrive).
+    @ObservedObject private var names = SportsTeamNames.shared
     let now: Date
     let onOpen: (SportsEvent) -> Void
     /// The game in focus (the page's backdrop).
@@ -75,7 +77,7 @@ struct SportsMyTeamsView: View {
             HStack(spacing: 16) {
                 SportsTeamLogo(team: team, size: 54)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(team.fullName.isEmpty ? team.name : team.fullName)
+                    Text(names.full(team))
                         .font(.system(size: 28, weight: .bold))
                     Text([league?.name, store.standings[team.leagueId]?.placeText(team.id)].compactMap { $0 }.joined(separator: " · "))
                         .font(.system(size: 19))
@@ -117,6 +119,8 @@ struct SportsMyTeamsView: View {
 /// focus: its badge, place, points, record, goals, last result and next
 /// game, top players; a star by the teams you follow.
 struct SportsTablesView: View {
+    /// Clubs' names in your language (redraws when they arrive).
+    @ObservedObject private var names = SportsTeamNames.shared
     /// The team in focus (the page's backdrop).
     var onFocus: (TeamInfo) -> Void = { _ in }
     /// A league chip being moved: the rest of the page holds still.
@@ -170,6 +174,11 @@ struct SportsTablesView: View {
                 }
                 .scrollClipDisabledIfAvailable()
                 .onChange(of: chipFocus) { _, id in if let id { withAnimation { proxy.scrollTo(id, anchor: .center) } } }
+                // On a league: how to move it.
+                .overlay(alignment: .bottomTrailing) {
+                    SportsMoveTip(shown: chipFocus != nil && movingID == nil)
+                        .padding(.trailing, 60)
+                }
             }
             .focusSection()
             .onExitCommand(perform: onExitChips)
@@ -265,7 +274,7 @@ struct SportsTablesView: View {
                 HStack(spacing: 18) {
                     SportsTeamLogo(team: info, size: 96)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(row.name).font(.system(size: 30, weight: .bold)).lineLimit(2)
+                        Text(names.full(row, league: league)).font(.system(size: 30, weight: .bold)).lineLimit(2)
                         // The league's name; a group's only where there are groups.
                         Text(SportsStandings.ordinal(row.pos) + " · "
                              + (standings.groups.count > 1 ? standings.find(row.id)?.group.name ?? league.name : league.name))
@@ -353,6 +362,8 @@ struct SportsTablesView: View {
 /// (or the kick-off) between them; the team of the panel brighter, the
 /// result's letter on its colour.
 struct SportsGameLine: View {
+    /// Clubs' names in your language (redraws when they arrive).
+    @ObservedObject private var names = SportsTeamNames.shared
     let label: String
     let event: SportsEvent
     let team: TeamInfo
@@ -390,7 +401,7 @@ struct SportsGameLine: View {
         let mine = side.team.id == team.id
         return HStack(spacing: 8) {
             if !alignRight { SportsTeamLogo(team: side.team, size: 32) }
-            Text(side.team.name)
+            Text(names.short(side.team))
                 .font(.system(size: 19, weight: mine ? .bold : .medium))
                 .foregroundColor(.white.opacity(mine ? 1 : 0.7))
                 .lineLimit(1)
@@ -406,6 +417,8 @@ struct SportsGameLine: View {
 /// below, the teams you follow starred, the game's teams marked (and
 /// scrolled to), every other row shaded.
 struct SportsStandingsTable: View {
+    /// Clubs' names in your language (redraws when they arrive).
+    @ObservedObject private var names = SportsTeamNames.shared
     let standings: SportsStandings
     let league: League
     /// The game's teams (a game's page).
@@ -428,7 +441,7 @@ struct SportsStandingsTable: View {
                         }
                         head
                         ForEach(Array(group.rows.enumerated()), id: \.offset) { index, row in
-                            SportsTableRowView(row: row, columns: standings.columns,
+                            SportsTableRowView(row: row, name: names.full(row, league: league), columns: standings.columns,
                                                mine: settings.isFollowed(row.team(in: league)),
                                                marked: highlight.contains(row.id),
                                                shaded: index % 2 == 1, onFocus: { onFocus(row) })
@@ -482,6 +495,8 @@ struct SportsStandingsTable: View {
 /// zone as a coloured edge, every other line shaded.
 private struct SportsTableRowView: View {
     let row: SportsStandingsRow
+    /// Its name in your language (else the table's).
+    var name: String? = nil
     let columns: [SportsStandingsColumn]
     let mine: Bool
     /// One of the game's teams (a game's page).
@@ -513,14 +528,14 @@ private struct SportsTableRowView: View {
                 ZStack {
                     Circle().fill(Color.white.opacity(0.92))
                     if let url = SportsTeamLogo.url(row.logo, size: 40) {
-                        SportsImage(url: url) { Color.clear }
+                        SportsImage(url: url, pixels: SportsImageSize.bucket(40)) { Color.clear }
                             .padding(6)
                     }
                 }
                 .frame(width: 40, height: 40)
                 .padding(.trailing, 14)
                 HStack(spacing: 10) {
-                    Text(row.name).lineLimit(1)
+                    Text(name ?? row.name).lineLimit(1)
                     // A team you follow.
                     if mine {
                         Image(systemName: "star.fill")
