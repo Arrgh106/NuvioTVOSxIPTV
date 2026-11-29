@@ -20,6 +20,10 @@ struct SportsGamePage: View {
     /// API-Football's part still coming (line-ups, cards…).
     @State private var gettingMore = false
     @ObservedObject private var matcher = SportsChannelMatcher.shared
+    /// The game's highlights (17g).
+    @ObservedObject private var highlights = SportsHighlightsStore.shared
+    /// A highlight being opened (its stream asked for).
+    @State private var openingVideo: String?
     /// Several channels show it: which one.
     @State private var choosingChannel = false
     /// The other regions' channels opened in the choice.
@@ -31,12 +35,13 @@ struct SportsGamePage: View {
     @Namespace private var focusSpace
 
     enum Tab: String, CaseIterable, Identifiable {
-        case overview, stats, leaders, lineups, table, info
+        case overview, highlights, stats, leaders, lineups, table, info
         var id: String { rawValue }
 
         var title: String {
             switch self {
             case .overview: return L10n.string("livetv_sports_tab_overview", fallback: "Overview")
+            case .highlights: return L10n.string("livetv_sports_tab_highlights", fallback: "Highlights")
             case .stats: return L10n.string("livetv_sports_tab_stats", fallback: "Stats")
             case .leaders: return L10n.string("livetv_sports_tab_leaders", fallback: "Top Players")
             case .lineups: return L10n.string("livetv_sports_tab_lineups", fallback: "Line-ups")
@@ -57,6 +62,8 @@ struct SportsGamePage: View {
         let odds = settings.showsOdds && !(event.odds ?? extras.odds ?? SportsOdds()).isEmpty
         if !spoilerFree, !extras.moments.isEmpty || !extras.plays.isEmpty || extras.hasOdds || odds { list.append(.overview) }
         if spoilerFree, extras.hasOdds || odds, event.state == .pre { list.append(.overview) }
+        // 17g: a finished game of the last week (they tell the result).
+        if highlights.wants(event, hidden: settings.hides(event)) { list.append(.highlights) }
         if !spoilerFree, !extras.stats.isEmpty { list.append(.stats) }
         if !spoilerFree, !extras.performers.isEmpty { list.append(.leaders) }
         if !spoilerFree, !extras.lineups.isEmpty { list.append(.lineups) }
@@ -120,6 +127,11 @@ struct SportsGamePage: View {
                 // The backdrop set once the first summary is in: a board
                 // that names the venue a little differently later doesn't
                 // look the photo up again (the page flashing every 30 s).
+                // Highlights: asked here only (when due), the page doesn't
+                // wait for them.
+                if let fresh = self.event, highlights.wants(fresh, hidden: settings.hides(fresh)) {
+                    Task { await highlights.load(fresh) }
+                }
                 if scene == nil, let fresh = self.event {
                     scene = Self.scene(fresh, extras: extras)
                 }
@@ -323,11 +335,71 @@ struct SportsGamePage: View {
     private func tabContent(_ tab: Tab, event: SportsEvent, league: League, extras: SportsGameExtras, height: CGFloat) -> some View {
         switch tab {
         case .overview: overview(event, league: league, extras: extras)
+        case .highlights: highlightsList(event)
         case .stats: stats(event, league: league, extras: extras)
         case .leaders: leaders(event, extras: extras)
         case .lineups: SportsLineupView(lineups: extras.lineups, event: event, league: league, height: height)
         case .table: table(event, league: league, extras: extras)
         case .info: info(event, extras: extras)
+        }
+    }
+
+    // MARK: Highlights (17g)
+
+    /// The game's summaries on YouTube, best first: a row of cards, OK
+    /// plays one in Nuvio's player (Menu comes back here).
+    @ViewBuilder
+    private func highlightsList(_ event: SportsEvent) -> some View {
+        let videos = highlights.videos(event)
+        if videos.isEmpty {
+            HStack(spacing: 12) {
+                if highlights.isSearching(event) || !highlights.asked(event) { ProgressView() }
+                Text(highlights.isSearching(event) || !highlights.asked(event)
+                     ? L10n.string("livetv_sports_highlights_searching", fallback: "Looking for highlights…")
+                     : L10n.string("livetv_sports_highlights_none",
+                                   fallback: "No highlights yet. They usually come one to three hours after the game."))
+                    .font(.system(size: 22))
+                    .foregroundColor(.white.opacity(0.65))
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.top, 20)
+        } else {
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: 36) {
+                    ForEach(videos) { video in
+                        SportsHighlightCard(video: video, opening: openingVideo == video.id,
+                                            unplayable: highlights.unplayable.contains(video.id)) {
+                            play(video)
+                        }
+                    }
+                }
+                .padding(.horizontal, 40)
+                .padding(.vertical, 24)
+            }
+            .focusSection()
+        }
+    }
+
+    /// Its stream asked for first (the page stays while it is); then the
+    /// page closes and Nuvio's player plays it, as a trailer. One that
+    /// won't play here (blocked in your country) is marked.
+    private func play(_ video: SportsHighlights.Video) {
+        guard openingVideo == nil, !highlights.unplayable.contains(video.id) else { return }
+        openingVideo = video.id
+        Task {
+            let source = await YouTubeTrailerResolver.shared.resolve(youtubeVideoId: video.id, title: video.title, year: nil)
+            openingVideo = nil
+            guard let source, let url = URL(string: source.videoUrl) else {
+                highlights.markUnplayable(video.id)
+                return
+            }
+            Self.returning = (eventID, .highlights)
+            let meta = NuvioMeta(id: "sports:highlight:\(video.id)", name: video.title, logoUrl: nil, type: "sports")
+            let game = eventID
+            dismiss()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                LiveTVWatch.shared.play(url, meta: meta, headers: source.requestHeaders, game: game)
+            }
         }
     }
 

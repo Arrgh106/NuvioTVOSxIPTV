@@ -14764,6 +14764,12 @@ private struct LicensesAttributionsSheet: View {
             title: "football-logos.cc",
             body: "The 3. Liga's logo. Logos: football-logos.cc. Logos belong to their clubs, leagues and associations; used for a non-commercial fan app.",
             license: "football-logos.cc usage terms (credit required)"
+        ),
+        LicenseEntry(
+            id: "youtube-highlights",
+            title: "YouTube (Sports highlights)",
+            body: "A finished game's highlights are found with YouTube's search and played from YouTube. The videos belong to their channels (broadcasters, leagues, clubs); only a video's id, title, channel and length are kept, two weeks.",
+            license: "YouTube Terms of Service"
         )
     ]
 

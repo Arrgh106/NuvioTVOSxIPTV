@@ -1392,5 +1392,31 @@ let cameOn = ["83'", "45'", "90'+3'", "65'", "45'+2'"].sorted { SportsMoments.fo
 check(cameOn == ["45'", "45'+2'", "65'", "83'", "90'+3'"] && SportsMoments.footballMinute("") == .infinity,
       "line-ups: substitutions by minute, stoppage time after its minute")
 
+// Step 17g: a finished game's highlights from YouTube's search.
+check(SportsHighlights.seconds("8:42") == 522 && SportsHighlights.seconds("1:02:03") == 3723 && SportsHighlights.seconds("LIVE") == nil,
+      "highlights: lengths")
+check(SportsHighlights.age("vor 2 Stunden")?.ago == 7200 && SportsHighlights.age("2 hours ago")?.unit == 3600
+      && SportsHighlights.age("hace 1 día")?.ago == 86400 && SportsHighlights.age("il y a 3 jours")?.ago == 3 * 86400
+      && SportsHighlights.age("vor 6 Monaten")?.unit == 30 * 86400 && SportsHighlights.age("1 year ago")?.unit == 365 * 86400
+      && SportsHighlights.age("Streamed 2 hours ago") == nil && SportsHighlights.age("gestern") == nil,
+      "highlights: how long ago, in YouTube's languages; streams aren't")
+let titleScores = SportsHighlights.scores(in: "Magdeburg - Cottbus | 2:1 | 2. Bundesliga 2026-27, 20:30")
+check(titleScores.count == 1 && titleScores[0] == (2, 1), "highlights: the score in a title, not a season or a time")
+let ytFixture = Data(#"{"contents":{"sectionListRenderer":{"contents":[{"itemSectionRenderer":{"contents":[{"videoRenderer":{"videoId":"aaaaaaaaaaa","title":{"runs":[{"text":"1. FC Magdeburg – Energie Cottbus | 2. Bundesliga | sportstudio"}]},"ownerText":{"runs":[{"text":"sportstudio fußball"}]},"ownerBadges":[{"metadataBadgeRenderer":{"style":"BADGE_STYLE_TYPE_VERIFIED"}}],"lengthText":{"simpleText":"10:00"},"publishedTimeText":{"simpleText":"vor 1 Stunde"}}},{"videoRenderer":{"videoId":"bbbbbbbbbbb","title":{"runs":[{"text":"Magdeburg - Energie Cottbus | 2-1 | Highlights"}]},"ownerText":{"runs":[{"text":"Sponitor"}]},"ownerBadges":[{"metadataBadgeRenderer":{"style":"BADGE_STYLE_TYPE_VERIFIED"}}],"lengthText":{"simpleText":"2:55"},"publishedTimeText":{"simpleText":"vor 1 Stunde"}}},{"videoRenderer":{"videoId":"ccccccccccc","title":{"runs":[{"text":"FC Magdeburg - Energie Cottbus | 2:1 | Highlights"}]},"ownerText":{"runs":[{"text":"Fan Channel"}]},"lengthText":{"simpleText":"2:56"},"publishedTimeText":{"simpleText":"vor 1 Stunde"}}},{"videoRenderer":{"videoId":"ddddddddddd","title":{"runs":[{"text":"Magdeburg gegen Cottbus | Highlights"}]},"ownerText":{"runs":[{"text":"DAZN Fußball"}]},"ownerBadges":[{"metadataBadgeRenderer":{"style":"BADGE_STYLE_TYPE_VERIFIED"}}],"lengthText":{"simpleText":"6:07"},"publishedTimeText":{"simpleText":"vor 6 Monaten"}}},{"videoRenderer":{"videoId":"eeeeeeeeeee","title":{"runs":[{"text":"LIVE-WATCHPARTY Magdeburg - Cottbus"}]},"ownerText":{"runs":[{"text":"Watch Club"}]},"ownerBadges":[{"metadataBadgeRenderer":{"style":"BADGE_STYLE_TYPE_VERIFIED"}}]}},{"videoRenderer":{"videoId":"fffffffffff","title":{"runs":[{"text":"Magdeburg - Energie Cottbus 0-3 Highlights"}]},"ownerText":{"runs":[{"text":"Sky Sport"}]},"ownerBadges":[{"metadataBadgeRenderer":{"style":"BADGE_STYLE_TYPE_VERIFIED"}}],"lengthText":{"simpleText":"5:00"},"publishedTimeText":{"simpleText":"vor 2 Stunden"}}},{"videoRenderer":{"videoId":"ggggggggggg","title":{"runs":[{"text":"Magdeburg - Energie Cottbus | Highlights"}]},"ownerText":{"runs":[{"text":"Sky Sport Frauen-Bundesliga"}]},"ownerBadges":[{"metadataBadgeRenderer":{"style":"BADGE_STYLE_TYPE_VERIFIED"}}],"lengthText":{"simpleText":"5:04"},"publishedTimeText":{"simpleText":"vor 1 Stunde"}}},{"videoRenderer":{"videoId":"hhhhhhhhhhh","title":{"runs":[{"text":"Highlights gegen Cottbus | Magdeburg"}]},"ownerText":{"runs":[{"text":"1. FC Magdeburg"}]},"ownerBadges":[{"metadataBadgeRenderer":{"style":"BADGE_STYLE_TYPE_VERIFIED"}}],"lengthText":{"simpleText":"4:10"},"publishedTimeText":{"simpleText":"vor 2 Stunden"}}},{"videoRenderer":{"videoId":"iiiiiiiiiii","title":{"runs":[{"text":"Pressekonferenz nach Magdeburg - Cottbus"}]},"ownerText":{"runs":[{"text":"1. FC Magdeburg"}]},"ownerBadges":[{"metadataBadgeRenderer":{"style":"BADGE_STYLE_TYPE_VERIFIED"}}],"lengthText":{"simpleText":"16:10"},"publishedTimeText":{"simpleText":"vor 1 Stunde"}}},{"videoRenderer":{"videoId":"jjjjjjjjjjj","title":{"runs":[{"text":"Magdeburg - Energie Cottbus | ganze 2. Halbzeit"}]},"ownerText":{"runs":[{"text":"Sky Sport"}]},"ownerBadges":[{"metadataBadgeRenderer":{"style":"BADGE_STYLE_TYPE_VERIFIED"}}],"lengthText":{"simpleText":"25:00"},"publishedTimeText":{"simpleText":"vor 1 Stunde"}}},{"videoRenderer":{"videoId":"kkkkkkkkkkk","title":{"runs":[{"text":"Magdeburg - Energie Cottbus | Highlights"}]},"ownerText":{"runs":[{"text":"Sky Sport"}]},"ownerBadges":[{"metadataBadgeRenderer":{"style":"BADGE_STYLE_TYPE_VERIFIED"}}],"lengthText":{"simpleText":"5:00"},"publishedTimeText":{"simpleText":"Vor 1 Stunde gestreamt"}}}]}}]}}}"#.utf8)
+let ytFound = SportsHighlights.parse(ytFixture)
+check(ytFound.count == 11 && ytFound[0].verified && !ytFound[2].verified && ytFound[4].live && ytFound[0].age == "vor 1 Stunde",
+      "highlights: YouTube's search answer read")
+let ytNow = Date(timeIntervalSince1970: 1_800_000_000)
+let ytPicked = SportsHighlights.pick(
+    ytFound,
+    home: SportsHighlights.names(fullName: "1. FC Magdeburg", name: "Magdeburg", location: "Magdeburg", local: []),
+    away: SportsHighlights.names(fullName: "Energie Cottbus", name: "Energie Cottbus", location: "Cottbus", local: []),
+    start: ytNow.addingTimeInterval(-3 * 3600), score: (2, 1), women: false,
+    leagueWords: ["2. Bundesliga"], language: "de", now: ytNow)
+check(ytPicked.map(\.id) == ["aaaaaaaaaaa", "hhhhhhhhhhh", "bbbbbbbbbbb"],
+      "highlights: verified, both clubs, after kick-off, right score, men's, 1-20 min; broadcaster, club, others")
+check(SportsHighlights.query(home: "Freiburg", away: "Leipzig") == "Freiburg Leipzig Highlights"
+      && ytPicked.first?.length == "10:00", "highlights: the search, the length shown")
+
 print("\(passed) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)

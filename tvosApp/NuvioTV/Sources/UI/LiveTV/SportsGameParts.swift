@@ -748,3 +748,76 @@ struct SportsFieldPlayer: View {
         return parts.dropFirst().joined(separator: " ")
     }
 }
+
+/// One highlights video (17g): its picture with the length, the title, who
+/// uploaded it and when. Focused: lifted with a white ring (Nuvio's cards).
+struct SportsHighlightCard: View {
+    let video: SportsHighlights.Video
+    var opening = false
+    var unplayable = false
+    let action: () -> Void
+    @FocusState private var focused: Bool
+
+    private static let width: CGFloat = 360
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 10) {
+                ZStack {
+                    SportsImage(url: video.thumbnail, fill: true, pixels: 640) {
+                        Rectangle().fill(Color.white.opacity(0.08))
+                            .overlay(Image(systemName: "play.rectangle").font(.system(size: 40)).foregroundColor(.white.opacity(0.4)))
+                    }
+                    .frame(width: Self.width, height: Self.width * 9 / 16)
+                    .clipped()
+                    if opening {
+                        Color.black.opacity(0.45)
+                        ProgressView()
+                    } else if unplayable {
+                        Color.black.opacity(0.6)
+                        Text(L10n.string("livetv_sports_highlight_unavailable", fallback: "Not available here"))
+                            .font(.system(size: 18, weight: .bold))
+                            .foregroundColor(.white)
+                    }
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    Text(video.length)
+                        .font(.system(size: 16, weight: .bold)).monospacedDigit()
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 8).padding(.vertical, 3)
+                        .background(Capsule().fill(Color.black.opacity(0.75)))
+                        .padding(8)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(Color.white.opacity(focused ? 1 : 0.12), lineWidth: focused ? 4 : 1))
+                Text(video.title)
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundColor(.white.opacity(unplayable ? 0.5 : 0.95))
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                    .frame(width: Self.width, alignment: .leading)
+                Text([video.channel, Self.ago(video.published)].joined(separator: " · "))
+                    .font(.system(size: 16))
+                    .foregroundColor(.white.opacity(0.6))
+                    .lineLimit(1)
+                    .frame(width: Self.width, alignment: .leading)
+            }
+            .scaleEffect(focused ? 1.05 : 1)
+            .shadow(color: .black.opacity(focused ? 0.5 : 0), radius: 16, y: 8)
+            .animation(.easeOut(duration: 0.18), value: focused)
+        }
+        .buttonStyle(PosterCardButtonStyle())
+        .focused($focused)
+        .focusEffectDisabledIfAvailable()
+    }
+
+    /// "2 h ago", "3 days ago" (YouTube tells no more).
+    static func ago(_ date: Date, now: Date = Date()) -> String {
+        let minutes = max(Int(now.timeIntervalSince(date) / 60), 0)
+        if minutes < 60 { return "\(max(minutes, 1)) min ago" }
+        if minutes < 24 * 60 { return "\(minutes / 60) h ago" }
+        let days = minutes / (24 * 60)
+        return days == 1 ? "1 day ago" : "\(days) days ago"
+    }
+}

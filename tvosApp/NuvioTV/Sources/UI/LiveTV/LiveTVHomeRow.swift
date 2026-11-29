@@ -55,6 +55,25 @@ final class LiveTVWatch: ObservableObject {
         back = nil
         backGame = nil
     }
+
+    /// Set by the app: plays a video in Nuvio's player (a game's
+    /// highlights, 17g); its end comes back to Sports.
+    var playVideo: (URL, NuvioMeta, [String: String]) -> Void = { _, _, _ in }
+    /// The game whose page opens again when the player closes.
+    private var gameAfterPlayer: String?
+
+    /// A game's highlight played: its page again afterwards.
+    func play(_ url: URL, meta: NuvioMeta, headers: [String: String], game: String) {
+        gameAfterPlayer = game
+        playVideo(url, meta, headers)
+    }
+
+    /// The player closed (Sports' video): the game's page again.
+    func reopenAfterPlayer() {
+        guard let game = gameAfterPlayer else { return }
+        gameAfterPlayer = nil
+        reopenGame = game
+    }
 }
 
 // MARK: - Model

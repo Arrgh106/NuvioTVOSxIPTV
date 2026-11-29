@@ -285,6 +285,8 @@ public enum PlaybackOrigin {
     case details
     case cloudLibrary
     case liveTV
+    /// Fork: a game's highlights from Sports (back to its page).
+    case sports
 }
 
 private enum DetailsReturnDestination {
@@ -580,7 +582,7 @@ struct DetailsNavigationContextTransition {
     ) -> LibraryWatchedContext? {
         switch origin {
         case .details: return currentLibraryWatchedContext
-        case .main, .cloudLibrary, .liveTV: return nil
+        case .main, .cloudLibrary, .liveTV, .sports: return nil
         }
     }
 }
@@ -2952,6 +2954,15 @@ struct ContentView: View {
                             }
                         },
                         canWatch: { !activeScreen.isPlayer },
+                        playVideo: { url, meta, headers in
+                            // Fork: a game's highlights (Sports, 17g) in
+                            // Nuvio's player, as a trailer (no progress).
+                            playbackEpisodes = []
+                            playbackCurrentEpisode = nil
+                            presentPlayback(url: url, meta: meta, subtitle: PlaybackMarkers.trailerSubtitle,
+                                            externalSubtitles: [], resumeFrom: nil, httpHeaders: headers,
+                                            origin: .sports, filename: meta.name)
+                        },
                         openLiveTV: {
                             // Watching from another tab (Home's row, the
                             // Calendar, Sports): Menu in full screen goes
@@ -4298,7 +4309,7 @@ struct ContentView: View {
                     dismissalTarget = .details(id: meta.id, type: meta.type)
                 case .cloudLibrary:
                     dismissalTarget = .cloudLibrary
-                case .liveTV:
+                case .liveTV, .sports:
                     dismissalTarget = .main
                 case .main:
                     dismissalTarget = (isTrailer || isActionPlaybackSession || meta.isSeries)
@@ -4340,6 +4351,12 @@ struct ContentView: View {
                 detailsLibraryWatchedContext = nil
                 selectedTab = ProfileSettings.current.bool(forKey: SettingsKey.nativeIPTVEnabled) ? .liveTV : .home
                 activeScreen = .main
+            case .sports:
+                // Fork: back to Sports, the game's page open again.
+                detailsLibraryWatchedContext = nil
+                selectedTab = .sports
+                activeScreen = .main
+                LiveTVWatch.shared.reopenAfterPlayer()
             case .main:
                 detailsLibraryWatchedContext = nil
                 activeScreen = (isTrailer || isActionPlaybackSession || meta.isSeries)

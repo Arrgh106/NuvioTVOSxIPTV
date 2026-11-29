@@ -42,11 +42,15 @@ final class LiveTVReminders: ObservableObject {
     }
 
     /// Called once by the app. `canPrompt`: not on the sign-in or profile
-    /// screens; `canWatch`: not while a film plays (Dismiss only then).
-    func start(canPrompt: @escaping () -> Bool, canWatch: @escaping () -> Bool, openLiveTV: @escaping () -> (() -> Void)?) {
+    /// screens; `canWatch`: not while a film plays (Dismiss only then);
+    /// `playVideo`: Nuvio's player for a video (a game's highlights).
+    func start(canPrompt: @escaping () -> Bool, canWatch: @escaping () -> Bool,
+               playVideo: @escaping (URL, NuvioMeta, [String: String]) -> Void,
+               openLiveTV: @escaping () -> (() -> Void)?) {
         self.canPrompt = canPrompt
         self.canWatch = canWatch
         LiveTVWatch.shared.openLiveTV = openLiveTV
+        LiveTVWatch.shared.playVideo = playVideo
         guard timer == nil else { return }
         timer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.check() }
