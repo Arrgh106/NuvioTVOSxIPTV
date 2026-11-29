@@ -217,6 +217,123 @@ private struct SportsMomentRow: View {
 
 /// A moment's sign: a ball, a card, the substitution's arrows, the kind of
 /// score ("TD", "Try").
+/// The live ticker (17i): ESPN's commentary, newest on top; new lines
+/// slide in. The rows take focus, so the list scrolls with it.
+struct SportsTickerView: View {
+    let lines: [SportsTickerLine]
+    let event: SportsEvent
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                if event.state == .live {
+                    Circle().fill(Color.red).frame(width: 12, height: 12)
+                }
+                Text(event.state == .live ? L10n.string("livetv_sports_ticker_live", fallback: "Live Ticker")
+                                          : L10n.string("livetv_sports_ticker", fallback: "Ticker"))
+                    .font(.system(size: 22, weight: .bold))
+                    .foregroundColor(.white.opacity(0.6))
+            }
+            .padding(.horizontal, 8)
+            ScrollView(.vertical, showsIndicators: false) {
+                LazyVStack(spacing: 4) {
+                    ForEach(lines) { line in
+                        SportsTickerRow(line: line, color: color(line.home))
+                            .transition(.move(edge: .top).combined(with: .opacity))
+                    }
+                }
+                .padding(.vertical, 12)
+                .padding(.horizontal, 8)
+                .animation(.easeOut(duration: 0.35), value: lines.first?.id)
+            }
+            .frame(maxHeight: .infinity, alignment: .top)
+            .modifier(LiveTVGlass(shape: RoundedRectangle(cornerRadius: 28, style: .continuous)))
+            .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
+        }
+        .frame(maxHeight: .infinity, alignment: .top)
+    }
+
+    private func color(_ home: Bool?) -> UInt32? {
+        let side = home == true ? event.home : (home == false ? event.away : nil)
+        return side.map { $0.team.color ?? 0xFF5A5F6B }
+    }
+}
+
+private struct SportsTickerRow: View {
+    let line: SportsTickerLine
+    /// The team's colour (0xAARRGGBB) for the minute; nil: neither team's.
+    let color: UInt32?
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        Button(action: {}) {
+            HStack(alignment: .top, spacing: 12) {
+                minute
+                sign.frame(width: 30, height: 30)
+                Text(line.text)
+                    .font(.system(size: 19, weight: line.isGoal || line.isCard ? .bold : .regular))
+                    .foregroundColor(.white.opacity(line.kind == .other ? 0.75 : 1))
+                    .lineLimit(focused ? 8 : 3)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, 3)
+            }
+            .padding(.vertical, 8)
+            .padding(.horizontal, 12)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(background))
+        }
+        .buttonStyle(LiveTVInvisibleButtonStyle())
+        .focused($focused)
+    }
+
+    private var background: Color {
+        if focused { return Color.white.opacity(0.16) }
+        if line.isGoal { return LiveTVTheme.accent.opacity(0.22) }
+        if line.isCard { return Color.white.opacity(0.06) }
+        return .clear
+    }
+
+    @ViewBuilder
+    private var minute: some View {
+        let fill = color ?? 0xFF3A3F4B
+        Text(line.minute.isEmpty ? "–" : line.minute)
+            .font(.system(size: 16, weight: .heavy))
+            .monospacedDigit()
+            .lineLimit(1)
+            .minimumScaleFactor(0.6)
+            .frame(width: 76, height: 30)
+            .background(Capsule().fill(Color(sportsARGB: fill)))
+            .overlay(Capsule().strokeBorder(Color.black.opacity(SportsColors.isLight(fill) ? 0.35 : 0), lineWidth: 1))
+            .foregroundColor(SportsColors.isLight(fill) ? .black : .white)
+    }
+
+    @ViewBuilder
+    private var sign: some View {
+        switch line.kind {
+        case .goal: SportsMomentSign(kind: .goal, size: 26)
+        case .ownGoal: SportsMomentSign(kind: .ownGoal, size: 26)
+        case .penaltyGoal: SportsMomentSign(kind: .penaltyGoal, size: 26)
+        case .penaltyMiss: SportsMomentSign(kind: .penaltyMiss, size: 26)
+        case .yellow: SportsMomentSign(kind: .yellow, size: 26)
+        case .red: SportsMomentSign(kind: .red, size: 26)
+        case .yellowRed: SportsMomentSign(kind: .yellowRed, size: 26)
+        case .sub: SportsMomentSign(kind: .sub, size: 26)
+        case .shot: symbol("scope", .white.opacity(0.8))
+        case .woodwork: symbol("scope", .orange)
+        case .corner: symbol("flag.fill", .white.opacity(0.8))
+        case .foul: symbol("exclamationmark.triangle.fill", .orange.opacity(0.9))
+        case .offside: symbol("hand.raised.fill", .white.opacity(0.8))
+        case .video: symbol("tv", .white.opacity(0.8))
+        case .whistle: symbol("stopwatch", .white.opacity(0.8))
+        case .other: symbol("text.bubble", .white.opacity(0.45))
+        }
+    }
+
+    private func symbol(_ name: String, _ color: Color) -> some View {
+        Image(systemName: name).font(.system(size: 20, weight: .semibold)).foregroundColor(color)
+    }
+}
+
 struct SportsMomentSign: View {
     let kind: SportsMoment.Kind
     var tag: String? = nil

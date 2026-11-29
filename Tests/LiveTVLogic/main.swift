@@ -1413,10 +1413,70 @@ let ytPicked = SportsHighlights.pick(
     away: SportsHighlights.names(fullName: "Energie Cottbus", name: "Energie Cottbus", location: "Cottbus", local: []),
     start: ytNow.addingTimeInterval(-3 * 3600), score: (2, 1), women: false,
     leagueWords: ["2. Bundesliga"], language: "de", now: ytNow)
-check(ytPicked.map(\.id) == ["aaaaaaaaaaa", "hhhhhhhhhhh", "bbbbbbbbbbb"],
-      "highlights: verified, both clubs, after kick-off, right score, men's, 1-20 min; broadcaster, club, others")
+check(ytPicked.map(\.id) == ["aaaaaaaaaaa", "hhhhhhhhhhh"],
+      "highlights: verified, both clubs, after kick-off, right score, men's, 1-20 min; broadcaster, club; no re-upload then")
 check(SportsHighlights.query(home: "Freiburg", away: "Leipzig") == "Freiburg Leipzig Highlights"
       && ytPicked.first?.length == "10:00", "highlights: the search, the length shown")
+
+// Step 17g, second round: broadcasters without YouTube's badge, reserve teams, re-uploads last.
+func ytItem(_ id: String, _ title: String, _ channel: String, verified: Bool = true, length: String = "5:30",
+            age: String = "vor 20 Stunden") -> SportsHighlights.Found {
+    SportsHighlights.Found(id: id, title: title, channel: channel, verified: verified, live: false, length: length, age: age)
+}
+let essen = SportsHighlights.names(fullName: "Rot-Weiss Essen", name: "RW Essen", location: "Essen", local: [])
+let hoffenheimII = SportsHighlights.names(fullName: "TSG 1899 Hoffenheim II", name: "Hoffenheim II", location: "Sinsheim", local: [])
+let reserveGame = SportsHighlights.pick([
+    ytItem("m1", "Rot-Weiss Essen - TSG Hoffenheim II | Highlights 3. Liga | MAGENTA SPORT", "MAGENTA SPORT"),
+    ytItem("m2", "Rot-Weiss Essen - TSG Hoffenheim II | Highlights mit Live-Kommentar | 3. Liga | MAGENTA SPORT",
+           "MAGENTA SPORT", length: "3:00"),
+    ytItem("s1", "Wieder zu Null! RWE überzeugend! | Rot-Weiss Essen - TSG Hoffenheim II | Highlights - 3. Liga",
+           "Sky Sport 3. Liga"),
+    ytItem("r1", "Rot-Weiss Essen - Hoffenheim II | 2:0 | Zusammenfassung | 3. Liga", "Sponitor"),
+], home: essen, away: hoffenheimII, start: ytNow.addingTimeInterval(-24 * 3600), score: (2, 0), women: false,
+   leagueWords: ["3. Liga"], language: "de", now: ytNow)
+check(reserveGame.map(\.id) == ["m1", "m2", "s1"],
+      "highlights: a reserve team's own game, \"Live-Kommentar\" is fine, broadcasters only")
+let firstTeam = SportsHighlights.pick([
+    ytItem("x1", "Eintracht Frankfurt - TSG Hoffenheim II | Highlights", "Sky Sport"),
+    ytItem("x2", "Eintracht Frankfurt - TSG Hoffenheim | Highlights", "Sky Sport Bundesliga", verified: false, length: "1:30"),
+    ytItem("x3", "Eintracht Frankfurt - Hoffenheim | 2:1 | Highlights", "CHEFON FF"),
+], home: SportsHighlights.names(fullName: "Eintracht Frankfurt", name: "Frankfurt", location: "Frankfurt", local: []),
+   away: SportsHighlights.names(fullName: "TSG Hoffenheim", name: "Hoffenheim", location: "Sinsheim", local: []),
+   start: ytNow.addingTimeInterval(-24 * 3600), score: (2, 1), women: false,
+   leagueWords: ["Bundesliga"], language: "de", now: ytNow)
+check(firstTeam.map(\.id) == ["x2"],
+      "highlights: never the reserves' for the first team; a broadcaster without the badge; no re-upload then")
+let onlyReuploads = SportsHighlights.pick([ytItem("y1", "Frankfurt - Hoffenheim | 2:1 | Highlights", "CHEFON FF")],
+    home: SportsHighlights.names(fullName: "Eintracht Frankfurt", name: "Frankfurt", location: "Frankfurt", local: []),
+    away: SportsHighlights.names(fullName: "TSG Hoffenheim", name: "Hoffenheim", location: "Sinsheim", local: []),
+    start: ytNow.addingTimeInterval(-24 * 3600), score: (2, 1), women: false,
+    leagueWords: ["Bundesliga"], language: "de", now: ytNow)
+check(onlyReuploads.map(\.id) == ["y1"] && onlyReuploads[0].rank == 2
+      && SportsHighlights.pick([ytItem("z1", "Frankfurt - Hoffenheim | Highlights", "Fan TV", verified: false)],
+                               home: essen, away: hoffenheimII, start: ytNow, score: nil, women: false,
+                               leagueWords: [], language: "de", now: ytNow).isEmpty,
+      "highlights: a re-upload when there's nothing else; never an unverified one that isn't a broadcaster")
+check(SportsHighlights.queries(home: "Köln", away: "Elversberg", league: "Bundesliga")
+        == ["Köln Elversberg Highlights", "Köln Elversberg Bundesliga Highlights"]
+      && SportsHighlights.queries(home: "A", away: "B", league: nil) == ["A B Highlights"]
+      && SportsHighlights.merge([[ytItem("a", "", ""), ytItem("b", "", "")], [ytItem("b", "", ""), ytItem("c", "", "")]])
+        .map(\.id) == ["a", "b", "c"],
+      "highlights: two searches, each video once")
+
+// Step 17i: ESPN's live ticker, newest first.
+let tickerJSON = Data(#"{"keyEvents":[{"id":"1"}],"commentary":[{"sequence":0,"time":{"displayValue":""},"text":"First Half begins."},{"sequence":1,"time":{"displayValue":"6'"},"text":"Corner, Freiburg. Conceded by Maxime Estève.","play":{"type":{"text":"Corner Awarded","type":"corner-awarded"},"team":{"displayName":"SC Freiburg"}}},{"sequence":3,"time":{"displayValue":"90'+3'"},"text":"Goal! Freiburg 2, RB Leipzig 2.","play":{"type":{"text":"Goal - Volley","type":"goal---volley"},"team":{"displayName":"RB Leipzig"}}},{"sequence":2,"time":{"displayValue":"55'"},"text":"Lukas Kübler (Freiburg) is shown the yellow card.","play":{"type":{"text":"Yellow Card","type":"yellow-card"},"team":{"displayName":"SC Freiburg"}}}]}"#.utf8)
+let ticker = SportsTicker.lines(tickerJSON, homeNames: ["SC Freiburg", "Freiburg"], awayNames: ["RB Leipzig", "Leipzig"])
+check(ticker.map(\.id) == [3, 2, 1, 0] && ticker[0].kind == .goal && ticker[0].home == false && ticker[0].minute == "90'+3'"
+      && ticker[1].isCard && ticker[1].home == true && ticker[2].kind == .corner && ticker[3].kind == .whistle
+      && ticker[3].home == nil && ticker[3].minute.isEmpty,
+      "ticker: newest first, what each line is, whose")
+check(SportsTicker.lines(Data(#"{"keyEvents":[{"id":"1"},{"id":"2"}],"commentary":[{"sequence":0,"text":"Goal!"},{"sequence":1,"text":"Goal!"}]}"#.utf8),
+                         homeNames: [], awayNames: []).isEmpty,
+      "ticker: none where ESPN only repeats the key events")
+check(SportsTicker.kind("penalty---scored", text: "") == .penaltyGoal && SportsTicker.kind("shot-hit-woodwork", text: "") == .woodwork
+      && SportsTicker.kind("own-goal", text: "") == .ownGoal && SportsTicker.kind("substitution", text: "") == .sub
+      && SportsTicker.kind("var---referee-decision-cancelled", text: "") == .video && SportsTicker.kind("", text: "Lineups are announced.") == .other,
+      "ticker: the kinds of line")
 
 print("\(passed) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)

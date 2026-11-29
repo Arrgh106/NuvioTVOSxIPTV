@@ -2161,6 +2161,26 @@ enum EpisodeTagResolver {
     }
 }
 
+/// Fork: the audio track of a YouTube video played as separate HD video and
+/// audio (YouTube rarely offers HD with sound in one file now). The resolver
+/// notes it; the player finds it by the video URL, so a caller that hands over
+/// the URL alone still gets sound (MPV plays both together).
+enum TrailerAudioTracks {
+    private static let lock = NSLock()
+    private nonisolated(unsafe) static var tracks: [String: String] = [:]
+
+    static func remember(video: String, audio: String) {
+        lock.lock(); defer { lock.unlock() }
+        if tracks.count > 32 { tracks.removeAll() }
+        tracks[video] = audio
+    }
+
+    static func audio(for video: String) -> String? {
+        lock.lock(); defer { lock.unlock() }
+        return tracks[video]
+    }
+}
+
 struct TrailerPlaybackSource {
     let videoUrl: String
     let audioUrl: String?

@@ -106,6 +106,8 @@ struct SportsGameExtras: Sendable {
     /// The home team's chance through the game (0…1), oldest first.
     var winHistory: [Double] = []
     var lineups: [SportsLineup] = []
+    /// ESPN's live ticker, newest first (17i); empty without a real one.
+    var ticker: [SportsTickerLine] = []
 
     var hasInfo: Bool { venue != nil || tempF != nil || referee != nil || attendance != nil }
     var hasOdds: Bool { homeWin != nil && awayWin != nil }
@@ -170,6 +172,10 @@ enum SportsSummary {
         extras.form = form(root, nameOf)
         extras.meetings = meetings(root, nameOf)
         extras.lineups = lineups(root, nameOf)
+        if sport == .football {
+            let names = { (team: TeamInfo?) in [team?.fullName, team?.name].compactMap { $0 } }
+            extras.ticker = SportsTicker.lines(root, homeNames: names(event.home?.team), awayNames: names(event.away?.team))
+        }
         table(root, into: &extras, ids: Set([homeId, awayId].compactMap { $0 }), teamNames: Set(names.values))
         info(root, into: &extras)
         odds(root, into: &extras)

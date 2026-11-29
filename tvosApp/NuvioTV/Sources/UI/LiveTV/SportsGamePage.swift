@@ -387,7 +387,8 @@ struct SportsGamePage: View {
         guard openingVideo == nil, !highlights.unplayable.contains(video.id) else { return }
         openingVideo = video.id
         Task {
-            let source = await YouTubeTrailerResolver.shared.resolve(youtubeVideoId: video.id, title: video.title, year: nil)
+            let source = await YouTubeTrailerResolver.shared.resolve(youtubeVideoId: video.id, title: video.title, year: nil,
+                                                                      separateAudio: true)
             openingVideo = nil
             guard let source, let url = URL(string: source.videoUrl) else {
                 highlights.markUnplayable(video.id)
@@ -408,10 +409,14 @@ struct SportsGamePage: View {
         return Color(sportsARGB: side?.team.color ?? (home ? 0xFF3A6EA5 : 0xFFB5523B))
     }
 
-    /// What happened (the timeline), beside it the odds and the chances.
+    /// What happened (the timeline), beside it the odds and the chances;
+    /// once the game is on, the live ticker instead of the odds (17i; they
+    /// stay in Match Info).
     private func overview(_ event: SportsEvent, league: League, extras: SportsGameExtras) -> some View {
         let odds = settings.showsOdds ? (event.odds ?? extras.odds) : nil
         let showMoments = !settings.hides(event) && event.state != .pre
+        let ticker = showMoments ? extras.ticker : []
+        let hasLeft = showMoments && (!extras.moments.isEmpty || !extras.plays.isEmpty)
         return HStack(alignment: .top, spacing: 40) {
             if showMoments, !extras.moments.isEmpty {
                 SportsTimeline(moments: extras.moments, event: event, league: league)
@@ -421,7 +426,17 @@ struct SportsGamePage: View {
                 plays(extras, league: league)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            if extras.hasOdds || (odds.map { !$0.isEmpty } ?? false) {
+            if !ticker.isEmpty {
+                VStack(alignment: .leading, spacing: 24) {
+                    if event.state == .live, extras.hasOdds {
+                        chances(event, league: league, extras: extras)
+                    }
+                    SportsTickerView(lines: ticker, event: event)
+                }
+                .frame(width: hasLeft ? 600 : nil)
+                .frame(maxWidth: hasLeft ? nil : .infinity, maxHeight: .infinity, alignment: .top)
+                .focusSection()
+            } else if extras.hasOdds || (odds.map { !$0.isEmpty } ?? false) {
                 VStack(alignment: .leading, spacing: 28) {
                     if let odds, !odds.isEmpty {
                         VStack(alignment: .leading, spacing: 12) {

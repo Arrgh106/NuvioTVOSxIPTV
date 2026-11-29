@@ -3,9 +3,10 @@ import Foundation
 /// Fork (Live TV step 17g): a finished game's highlights, short summaries
 /// from YouTube in the Apple TV's language (a German one gets ZDF, DAZN,
 /// Sky… for every league). Found with YouTube's own search (no key), kept
-/// only when a verified channel uploaded it after kick-off, both clubs are
-/// in the title, the score in it (if any) is the game's, and it's 1 to 20
-/// minutes long. Android's source (nuvio-data) is gone, so no port.
+/// only when a broadcaster or a verified channel uploaded it after kick-off,
+/// both clubs are in the title, the score in it (if any) is the game's, and
+/// it's 1 to 20 minutes long. Android's source (nuvio-data) is gone, so no
+/// port.
 /// Pure: the parsing and the choice, tested in Tests/LiveTVLogic.
 enum SportsHighlights {
     /// A highlights video. `published`: about when (YouTube says "2 hours
@@ -16,6 +17,9 @@ enum SportsHighlights {
         let channel: String
         let seconds: Int
         let published: Date
+        /// 0 a broadcaster, 1 the league's or a club's channel, 2 another
+        /// (re-uploads); nil from before it was kept (counts as 2).
+        var rank: Int? = nil
 
         var thumbnail: URL? { URL(string: "https://i.ytimg.com/vi/\(id)/mqdefault.jpg") }
 
@@ -59,6 +63,23 @@ enum SportsHighlights {
 
     /// "Freiburg Leipzig Highlights".
     static func query(home: String, away: String) -> String { "\(home) \(away) Highlights" }
+
+    /// The searches: the clubs, then with the league too (broadcasters name
+    /// it, so their videos come up more surely).
+    static func queries(home: String, away: String, league: String?) -> [String] {
+        var out = [query(home: home, away: away)]
+        if let league = league?.trimmingCharacters(in: .whitespaces), !league.isEmpty {
+            out.append("\(home) \(away) \(league) Highlights")
+        }
+        return out
+    }
+
+    /// Several answers as one list: each video once, the first search's
+    /// order first.
+    static func merge(_ lists: [[Found]]) -> [Found] {
+        var seen: Set<String> = []
+        return lists.flatMap { $0 }.filter { seen.insert($0.id).inserted }
+    }
 
     /// The search's body: the web client in your language and country.
     static func body(query: String, language: String, region: String) -> Data {
@@ -157,9 +178,10 @@ enum SportsHighlights {
     // MARK: Choosing
 
     /// Not highlights: live streams, watch-alongs, video games, previews,
-    /// talk (whole words, any of the languages).
+    /// talk (whole words, any of the languages). "Live" alone is not one:
+    /// "Highlights mit Live-Kommentar" are; a stream has YouTube's mark.
     static let notWanted = [
-        "live", "livestream", "watchalong", "watch along", "watchparty", "watch party", "efootball", "pes", "ea fc",
+        "livestream", "live stream", "en vivo", "en direct", "in diretta", "watchalong", "watch along", "watchparty", "watch party", "efootball", "pes", "ea fc",
         "ea sports fc", "fc 25", "fc 26", "fc 27", "fifa 23", "fifa 24", "fifa 25", "gameplay", "simulation", "prediction",
         "prognose", "vorschau", "preview", "pressekonferenz", "press conference", "conferenza stampa", "rueda de prensa",
         "conference de presse", "pk", "interview", "interviews", "stimmen", "podcast", "reaction", "reaktion", "talk",
@@ -167,7 +189,8 @@ enum SportsHighlights {
         "ganzes spiel", "partido completo", "partita completa",
     ]
 
-    /// Another team than the men's first: women's, youth.
+    /// Another team than the men's first: women's, youth, reserves (unless
+    /// one of the two is such a team: "Hoffenheim II").
     static let otherTeams = [
         "frauen", "women", "womens", "wsl", "femenino", "femminile", "feminine", "feminin", "damen", "ladies",
         "u17", "u18", "u19", "u20", "u21", "u23", "ii",
@@ -176,7 +199,7 @@ enum SportsHighlights {
     /// Who shows the summaries in a language (the channel's name), first.
     static let broadcasters: [String: [String]] = [
         "de": ["sportstudio", "zdf", "dazn", "sky sport", "prime video sport", "sportschau", "rtl sport", "sat 1",
-               "magentasport", "ran", "orf sport", "srf sport", "blue sport"],
+               "magentasport", "magenta sport", "sport1", "ran", "orf sport", "srf sport", "blue sport"],
         "en": ["sky sports", "tnt sports", "bbc sport", "cbs sports", "nbc sports", "espn", "dazn", "bein sports",
                "prime video sport", "peacock", "fox soccer", "tsn"],
         "es": ["dazn", "movistar", "gol", "espn", "laliga", "tudn", "bein sports"],
@@ -187,24 +210,30 @@ enum SportsHighlights {
         "tr": ["bein sports", "trt spor", "s sport", "a spor"],
     ]
 
-    /// The videos worth showing, best first: a broadcaster in your language,
-    /// then the league's and the clubs' own channels, then the other
-    /// verified ones. `score`: the game's (home, away), nil for none.
+    /// The videos worth showing, best first: a broadcaster in your language
+    /// (its channel may lack YouTube's badge: Sky, DAZN), then the league's
+    /// and the clubs' own channels; other verified ones (mostly re-uploads)
+    /// only when none of those has one. `score`: the game's (home, away),
+    /// nil for none.
     static func pick(_ found: [Found], home: Names, away: Names, start: Date, score: (Int, Int)?, women: Bool,
                      leagueWords: [String], language: String, now: Date) -> [Video] {
         let ours = (broadcasters[language] ?? broadcasters["en"] ?? []).map { SportsGuideMatch.norm($0).trimmingCharacters(in: .whitespaces) }
         let league = leagueWords.map { SportsGuideMatch.norm($0).trimmingCharacters(in: .whitespaces) }.filter { $0.count >= 3 }
+        let ownNames = (home.strong + away.strong).map { " \($0) " }
+        let excluded = otherTeams.filter { word in !ownNames.contains { SportsGuideMatch.has($0, word) } }
         var ranked: [(rank: Int, order: Int, video: Video)] = []
         for (order, item) in found.enumerated() {
-            guard item.verified, !item.live, let lengthText = item.length, let seconds = seconds(lengthText),
+            let channel = SportsGuideMatch.norm(item.channel)
+            let broadcaster = ours.contains { SportsGuideMatch.has(channel, $0) }
+            guard item.verified || broadcaster, !item.live, let lengthText = item.length, let seconds = seconds(lengthText),
                   (60...20 * 60).contains(seconds), let age = item.age.flatMap(Self.age) else { continue }
             // Uploaded after kick-off (as far as "2 days ago" tells) and
             // within a few days of it: not last season's meeting.
             let latest = now.addingTimeInterval(-age.ago), earliest = now.addingTimeInterval(-age.ago - age.unit)
             guard latest >= start, earliest <= start.addingTimeInterval(uploadWindow) else { continue }
-            let title = SportsGuideMatch.norm(item.title), channel = SportsGuideMatch.norm(item.channel)
+            let title = SportsGuideMatch.norm(item.title)
             guard !notWanted.contains(where: { SportsGuideMatch.has(title, $0) }) else { continue }
-            if !women, otherTeams.contains(where: { SportsGuideMatch.has(title, $0) || SportsGuideMatch.has(channel, $0) }) { continue }
+            if !women, excluded.contains(where: { SportsGuideMatch.has(title, $0) || SportsGuideMatch.has(channel, $0) }) { continue }
             let a = home.strong.contains { SportsGuideMatch.has(title, $0) }, b = away.strong.contains { SportsGuideMatch.has(title, $0) }
             let weakA = home.weak.contains { SportsGuideMatch.has(title, $0) }, weakB = away.weak.contains { SportsGuideMatch.has(title, $0) }
             guard (a && b) || (a && weakB) || (weakA && b) else { continue }
@@ -215,7 +244,7 @@ enum SportsHighlights {
                 }
             }
             let rank: Int
-            if ours.contains(where: { SportsGuideMatch.has(channel, $0) }) {
+            if broadcaster {
                 rank = 0
             } else if league.contains(where: { SportsGuideMatch.has(channel, $0) })
                         || (home.strong + away.strong).contains(where: { SportsGuideMatch.has(channel, $0) }) {
@@ -224,9 +253,16 @@ enum SportsHighlights {
                 rank = 2
             }
             ranked.append((rank, order, Video(id: item.id, title: item.title, channel: item.channel, seconds: seconds,
-                                              published: latest)))
+                                              published: latest, rank: rank)))
         }
-        return ranked.sorted { ($0.rank, $0.order) < ($1.rank, $1.order) }.prefix(maxShown).map { $0.video }
+        return best(ranked.sorted { ($0.rank, $0.order) < ($1.rank, $1.order) }.map { $0.video })
+    }
+
+    /// Re-uploads only when no broadcaster, league or club has a video;
+    /// at most `maxShown`.
+    static func best(_ videos: [Video]) -> [Video] {
+        let official = videos.contains { ($0.rank ?? 2) < 2 }
+        return Array(videos.filter { !official || ($0.rank ?? 2) < 2 }.prefix(maxShown))
     }
 
     /// A team's names for titles: ESPN's (with the known aliases) and the

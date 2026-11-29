@@ -1911,7 +1911,7 @@ struct DetailsScreen: View {
 
     private func openTrailer(for meta: NuvioMeta, resumeFrom: Double? = nil) {
         Task {
-            if let source = await YouTubeTrailerResolver.shared.resolve(for: meta) {
+            if let source = await YouTubeTrailerResolver.shared.resolve(for: meta, separateAudio: true) {
                 await MainActor.run {
                     dispatchPlayback(source.videoUrl, source.requestHeaders, meta, PlaybackMarkers.trailerSubtitle, [], nil, [], nil, nil, nil, nil, nil, resumeFrom, nil, nil, false)
                 }
@@ -2353,9 +2353,12 @@ actor YouTubeTrailerResolver {
         return await resolveImdbTrailer(imdbId: imdbId)
     }
 
-    func resolve(for meta: NuvioMeta) async -> TrailerPlaybackSource? {
+    /// `separateAudio`: the caller plays in Nuvio's player, which can add a
+    /// separate audio track (see `TrailerAudioTracks`), so HD video without
+    /// sound in the same file is fine.
+    func resolve(for meta: NuvioMeta, separateAudio: Bool = false) async -> TrailerPlaybackSource? {
         await TmdbDetailsService.withRequestContext {
-            await self.resolveForCurrentContext(meta, preview: false)
+            await self.resolveForCurrentContext(meta, preview: false, separateAudio: separateAudio)
         }
     }
 
@@ -2445,7 +2448,8 @@ actor YouTubeTrailerResolver {
 
     private func resolveForCurrentContext(
         _ meta: NuvioMeta,
-        preview: Bool
+        preview: Bool,
+        separateAudio: Bool = false
     ) async -> TrailerPlaybackSource? {
         if AniListMetaBuilder.aniListID(from: meta.id) != nil {
             return await resolveAniListTrailer(meta, preview: preview)
@@ -2466,7 +2470,7 @@ actor YouTubeTrailerResolver {
 
         // 3. Fall back to TMDB / YouTube (allows localized trailers for non-English fullscreen playback)
         if let ytId = await preferredTrailerYouTubeIdInCurrentContext(for: meta),
-           let source = await youtubeSource(ytId, meta: meta, preview: preview) {
+           let source = await youtubeSource(ytId, meta: meta, preview: preview, separateAudio: separateAudio) {
             return source
         }
 
@@ -2480,14 +2484,16 @@ actor YouTubeTrailerResolver {
         return isEnglish ? nil : await resolveTrailerio(for: meta)
     }
 
-    private func youtubeSource(_ ytId: String, meta: NuvioMeta, preview: Bool) async -> TrailerPlaybackSource? {
+    private func youtubeSource(_ ytId: String, meta: NuvioMeta, preview: Bool,
+                               separateAudio: Bool = false) async -> TrailerPlaybackSource? {
         if let youtubeSourceProvider {
             return await youtubeSourceProvider(ytId, meta.name, meta.year.map(String.init), preview)
         }
         if preview {
             return await resolvePreview(youtubeVideoId: ytId, title: meta.name, year: meta.year.map(String.init))
         }
-        return await resolve(youtubeVideoId: ytId, title: meta.name, year: meta.year.map(String.init))
+        return await resolve(youtubeVideoId: ytId, title: meta.name, year: meta.year.map(String.init),
+                             separateAudio: separateAudio)
     }
 
     /// An AniList title: its own trailer on YouTube first, in any language, as it is the
@@ -2556,6 +2562,7 @@ actor YouTubeTrailerResolver {
         let hasN: Bool
         let ext: String
         let priority: Int
+        var isH264 = false
     }
 
     private struct HlsCandidate {
@@ -2669,7 +2676,8 @@ actor YouTubeTrailerResolver {
         return URLSession(configuration: configuration)
     }()
 
-    func resolve(youtubeVideoId: String, title: String?, year: String?) async -> TrailerPlaybackSource? {
+    func resolve(youtubeVideoId: String, title: String?, year: String?,
+                 separateAudio: Bool = false) async -> TrailerPlaybackSource? {
         guard Self.isYouTubeVideoId(youtubeVideoId) else { return nil }
 
         let youtubeUrl = "https://www.youtube.com/watch?v=\(youtubeVideoId)"
@@ -2686,7 +2694,8 @@ actor YouTubeTrailerResolver {
         if let source = await resolveWithInnertube(
             videoId: youtubeVideoId,
             forceRefreshConfig: false,
-            preferIntegratedStream: true
+            preferIntegratedStream: true,
+            separateAudio: separateAudio
         ) {
             return source
         }
@@ -2698,7 +2707,8 @@ actor YouTubeTrailerResolver {
         if let source = await resolveWithInnertube(
             videoId: youtubeVideoId,
             forceRefreshConfig: true,
-            preferIntegratedStream: true
+            preferIntegratedStream: true,
+            separateAudio: separateAudio
         ) {
             return source
         }
@@ -2752,13 +2762,15 @@ actor YouTubeTrailerResolver {
     private func resolveWithInnertube(
         videoId: String,
         forceRefreshConfig: Bool,
-        preferIntegratedStream: Bool = false
+        preferIntegratedStream: Bool = false,
+        separateAudio: Bool = false
     ) async -> TrailerPlaybackSource? {
         await AttemptContext.$startedAt.withValue(Date()) {
             await resolveInnertubeAttempt(
                 videoId: videoId,
                 forceRefreshConfig: forceRefreshConfig,
-                preferIntegratedStream: preferIntegratedStream
+                preferIntegratedStream: preferIntegratedStream,
+                separateAudio: separateAudio
             )
         }
     }
@@ -2766,7 +2778,8 @@ actor YouTubeTrailerResolver {
     private func resolveInnertubeAttempt(
         videoId: String,
         forceRefreshConfig: Bool,
-        preferIntegratedStream: Bool
+        preferIntegratedStream: Bool,
+        separateAudio: Bool = false
     ) async -> TrailerPlaybackSource? {
         guard !Task.isCancelled else { return nil }
         probeResults.removeAll(keepingCapacity: true)
@@ -2851,7 +2864,8 @@ actor YouTubeTrailerResolver {
                             score: videoScore(height: height, fps: fps, bitrate: bitrate),
                             hasN: hasNParam(url),
                             ext: mimeType.contains("webm") ? "webm" : "mp4",
-                            priority: client.priority
+                            priority: client.priority,
+                            isH264: mimeType.contains("avc1")
                         )
                     )
                 } else if hasAudio {
@@ -2919,6 +2933,31 @@ actor YouTubeTrailerResolver {
                 audioUrl: nil,
                 requestHeaders: requestHeaders(
                     for: bestProg.clientKey,
+                    includeReferer: false
+                ),
+                qualityLabel: label,
+                diagnostics: diag
+            )
+        }
+
+        // 2b. Fork: Nuvio's player adds a separate audio track (MPV). YouTube
+        // now rarely offers HD with sound in one file, which left trailers and
+        // sports highlights at 360p: take H.264 video (decoded in hardware on
+        // every Apple TV), 1080p or 720p, with AAC audio from the same client.
+        if separateAudio,
+           let pair = await firstReachableAdaptivePair(
+               videos: sortedAdaptiveVideo.filter { $0.isH264 && $0.height >= 720 && $0.height <= 1080 },
+               audios: sortedAdaptiveAudio.filter { $0.ext == "m4a" },
+               includeReferer: false
+           ) {
+            let label = "\(pair.video.height)p (H.264 + AAC)"
+            let diag = "TRAILER: \(label) [\(pair.video.clientKey)] separate audio | Available: \(availableSummary)"
+            TrailerAudioTracks.remember(video: pair.video.url, audio: pair.audio.url)
+            return TrailerPlaybackSource(
+                videoUrl: pair.video.url,
+                audioUrl: pair.audio.url,
+                requestHeaders: requestHeaders(
+                    for: pair.video.clientKey,
                     includeReferer: false
                 ),
                 qualityLabel: label,
