@@ -121,7 +121,9 @@ struct SportsGamePage: View {
                     gettingMore = false
                     // The teams' places in the head (kept an hour), after
                     // the summary: it doesn't wait for the table.
-                    if first, let league = SportsCatalog.league(fresh.leagueId) { await store.loadStandings(league) }
+                    // Again later only while the league's games are on (the
+                    // live table: kept five minutes then, else an hour).
+                    if let league = SportsCatalog.league(fresh.leagueId) { await store.loadStandings(league) }
                     first = false
                 }
                 // The backdrop set once the first summary is in: a board
@@ -185,8 +187,10 @@ struct SportsGamePage: View {
                 Text(event.title).font(.system(size: 52, weight: .bold)).lineLimit(2)
             }
             VStack(spacing: 6) {
+                // The stadium's name only: the feeds' towns are sometimes
+                // wrong (ESPN: Signal Iduna Park in "Aue").
                 if let venue = extras?.venue ?? event.venue {
-                    Label([venue, extras?.city ?? event.city].compactMap { $0 }.joined(separator: ", "), systemImage: "mappin.and.ellipse")
+                    Label(venue, systemImage: "mappin.and.ellipse")
                         .font(.system(size: 22, weight: .medium))
                         .foregroundColor(.white.opacity(0.75))
                 }
@@ -634,8 +638,7 @@ struct SportsGamePage: View {
         lines.append(("trophy", L10n.string("livetv_sports_competition", fallback: "Competition"),
                       [league?.name, Self.round(event)].compactMap { $0 }.joined(separator: " · ")))
         if let venue = extras.venue ?? event.venue {
-            lines.append(("mappin.and.ellipse", L10n.string("livetv_sports_venue", fallback: "Venue"),
-                          [venue, extras.city ?? event.city].compactMap { $0 }.joined(separator: ", ")))
+            lines.append(("mappin.and.ellipse", L10n.string("livetv_sports_venue", fallback: "Venue"), venue))
         }
         if let temp = extras.tempF {
             let celsius = Int((Double(temp) - 32) * 5 / 9)

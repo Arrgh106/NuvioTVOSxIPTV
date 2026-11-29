@@ -68,6 +68,11 @@ enum SportsGuideMatch {
         "1 fc kaiserslautern": ["kaiserslautern"], "sv darmstadt 98": ["darmstadt"],
     ]
 
+    /// "1899", "1904": a year in a club's name.
+    static func isYear(_ word: String) -> Bool {
+        word.count == 4 && word.allSatisfy(\.isNumber) && (1850...2030).contains(Int(word) ?? 0)
+    }
+
     /// A team's names: strong (the full name, its name without the club's
     /// words, the nick, other known names) and weak (its town).
     static func names(fullName: String, name: String, location: String?, football: Bool) -> (strong: [String], weak: [String]) {
@@ -82,6 +87,16 @@ enum SportsGuideMatch {
             for value in [fullName, name] {
                 let words = norm(value).split(separator: " ").map(String.init).filter { !clubBits.contains($0) }
                 add(words.joined(separator: " "))
+            }
+            // Without the founding year: OpenLigaDB's "TSG 1899 Hoffenheim
+            // II" is "TSG Hoffenheim II" in titles (two digits stay:
+            // "Schalke 04", "Hannover 96").
+            for value in [fullName, name] {
+                let words = norm(value).split(separator: " ").map(String.init)
+                let kept = words.filter { !isYear($0) }
+                guard kept.count < words.count, !kept.isEmpty else { continue }
+                add(kept.joined(separator: " "))
+                add(kept.filter { !clubBits.contains($0) }.joined(separator: " "))
             }
         }
         for key in [fullName, name] {

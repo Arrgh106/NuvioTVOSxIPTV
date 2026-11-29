@@ -17,8 +17,9 @@ final class SportsHighlightsStore: ObservableObject {
     }
 
     /// 2: broadcasters without YouTube's badge, reserve teams, re-uploads
-    /// only as a last resort.
-    private static let version = 2
+    /// only as a last resort. 3: clubs without their founding year
+    /// ("TSG 1899 Hoffenheim II").
+    private static let version = 3
 
     @Published private(set) var entries: [String: Entry] = [:]
     @Published private(set) var searching: Set<String> = []

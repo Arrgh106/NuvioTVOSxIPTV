@@ -1478,5 +1478,75 @@ check(SportsTicker.kind("penalty---scored", text: "") == .penaltyGoal && SportsT
       && SportsTicker.kind("var---referee-decision-cancelled", text: "") == .video && SportsTicker.kind("", text: "Lineups are announced.") == .other,
       "ticker: the kinds of line")
 
+// Round 17j: a foul and its free kick as one line; the shots told apart.
+let fouls = SportsTicker.lines(Data(#"{"keyEvents":[],"commentary":[{"sequence":110,"time":{"displayValue":"90'+5'"},"text":"Matthias Ginter (Freiburg) wins a free kick in the defensive half.","play":{"type":{"type":"foul"},"team":{"displayName":"RB Leipzig"}}},{"sequence":111,"time":{"displayValue":"90'+5'"},"text":"Foul by David Raum (RB Leipzig).","play":{"type":{"type":"foul"},"team":{"displayName":"RB Leipzig"}}},{"sequence":112,"time":{"displayValue":"90'+5'"},"text":"Attempt saved. Someone (Freiburg) right footed shot.","play":{"type":{"type":"shot-on-target"},"team":{"displayName":"SC Freiburg"}}}]}"#.utf8),
+                               homeNames: ["SC Freiburg"], awayNames: ["RB Leipzig"])
+check(fouls.count == 2 && fouls[1].kind == .foul && fouls[1].home == false
+      && fouls[1].text == "Foul by David Raum (RB Leipzig). Matthias Ginter (Freiburg) wins a free kick in the defensive half."
+      && fouls[0].kind == .shotSaved,
+      "ticker: a foul and its free kick are one line")
+check(SportsTicker.kind("shot-blocked", text: "") == .shotBlocked && SportsTicker.kind("shot-off-target", text: "") == .shot
+      && SportsTicker.kind("start-delay", text: "Delay in match because of an injury X.") == .injury
+      && SportsTicker.kind("end-delay", text: "Delay over.") == .other && SportsTicker.kind("kickoff", text: "") == .whistle,
+      "ticker: shots saved, blocked, off target; delays")
+
+// Round 17j: OpenLigaDB's names with the founding year.
+let hoffenheimOLDB = SportsHighlights.names(fullName: "TSG 1899 Hoffenheim II", name: "TSG 1899 Hoffenheim II", location: nil, local: [])
+let essenOLDB = SportsHighlights.names(fullName: "Rot-Weiss Essen", name: "Rot-Weiss Essen", location: nil, local: [])
+check(hoffenheimOLDB.strong.contains("tsg hoffenheim ii") && hoffenheimOLDB.strong.contains("hoffenheim ii")
+      && !SportsGuideMatch.names(fullName: "SC Paderborn 07", name: "Paderborn 07", location: nil, football: true).strong.contains("paderborn"),
+      "names: without the founding year, two digits kept")
+check(SportsHighlights.pick([
+    ytItem("m1", "Rot-Weiss Essen - TSG Hoffenheim II | Highlights 3. Liga | MAGENTA SPORT", "MAGENTA SPORT"),
+], home: essenOLDB, away: hoffenheimOLDB, start: ytNow.addingTimeInterval(-24 * 3600), score: (2, 0), women: false,
+   leagueWords: ["3. Liga"], language: "de", now: ytNow).map(\.id) == ["m1"],
+      "highlights: OpenLigaDB's \"TSG 1899 Hoffenheim II\" found as \"TSG Hoffenheim II\"")
+
+// Round 17j: the live table.
+func tableRow(_ id: String, _ pos: Int, p: Int, w: Int, d: Int, l: Int, goals: String, gd: String, pts: Int,
+              zone: SportsStandingsZone? = nil) -> SportsStandingsRow {
+    SportsStandingsRow(id: id, name: id, shortName: id, logo: nil, pos: pos,
+                       values: ["gamesPlayed": "\(p)", "wins": "\(w)", "ties": "\(d)", "losses": "\(l)",
+                                "goals": goals, "pointDifferential": gd, "points": "\(pts)"], zone: zone)
+}
+let cl = SportsStandingsZone(label: "Champions League", color: 0xFF2E7D32)
+let tableBefore = SportsStandings(leagueId: "ger.1", kind: .table, columns: SportsStandings.tableColumns, groups: [
+    SportsStandingsGroup(name: "Bundesliga", rows: [
+        tableRow("bvb", 1, p: 10, w: 7, d: 3, l: 0, goals: "17:7", gd: "+10", pts: 24, zone: cl),
+        tableRow("fcb", 2, p: 11, w: 6, d: 5, l: 0, goals: "30:10", gd: "+20", pts: 23, zone: cl),
+        tableRow("b04", 3, p: 10, w: 6, d: 2, l: 2, goals: "24:11", gd: "+13", pts: 20),
+        tableRow("svw", 4, p: 10, w: 5, d: 3, l: 2, goals: "15:10", gd: "+5", pts: 18),
+    ]),
+])
+let liveResult = SportsLiveTable.apply(tableBefore, games: [
+    SportsLiveTable.Game(id: "g1", home: "bvb", away: "b04", homeGoals: 1, awayGoals: 0),
+    SportsLiveTable.Game(id: "g2", home: "svw", away: "xyz", homeGoals: 3, awayGoals: 0),
+])
+let liveRows = liveResult?.standings.groups.first?.rows ?? []
+check(liveRows.map(\.id) == ["bvb", "fcb", "b04", "svw"] && liveRows[0].values["points"] == "27"
+      && liveRows[0].values["gamesPlayed"] == "11" && liveRows[0].values["goals"] == "18:7"
+      && liveRows[0].values["pointDifferential"] == "+11" && liveRows[2].values["losses"] == "3"
+      && liveRows[2].values["pointDifferential"] == "+12" && liveRows[3].values["points"] == "18",
+      "live table: the score counted (a game against a team not in the table is left out)")
+check(liveResult?.chips["bvb"]?.outcome == 1 && liveResult?.chips["b04"]?.outcome == -1 && liveResult?.chips["fcb"] == nil
+      && liveResult?.moves["bvb"] == 0,
+      "live table: each side's game and how it goes")
+let swapped = SportsLiveTable.apply(tableBefore, games: [SportsLiveTable.Game(id: "g3", home: "b04", away: "fcb", homeGoals: 4, awayGoals: 0)])
+let swappedRows = swapped?.standings.groups.first?.rows ?? []
+check(swappedRows.map(\.id) == ["bvb", "b04", "fcb", "svw"] && swapped?.moves["b04"] == 1 && swapped?.moves["fcb"] == -1
+      && swappedRows[1].zone == cl && swappedRows[2].zone == nil && swappedRows[1].pos == 2,
+      "live table: sorted by points, then goal difference; the zones stay with the places")
+check(SportsLiveTable.apply(tableBefore, games: []) == nil
+      && SportsLiveTable.apply(tableBefore, games: [SportsLiveTable.Game(id: "g4", home: "a", away: "b", homeGoals: 1, awayGoals: 1)]) == nil,
+      "live table: none without a game in it")
+
+// Round 17j: a player's photo cut round the face.
+let portrait = SportsFaceFrame.square(width: 300, height: 400, face: (x: 120, y: 60, width: 50, height: 60))
+check(portrait == SportsFaceFrame.Square(x: 67, y: 27, side: 156)
+      && SportsFaceFrame.square(width: 400, height: 300, face: nil) == SportsFaceFrame.Square(x: 50, y: 0, side: 300)
+      && SportsFaceFrame.square(width: 300, height: 400, face: (x: 280, y: 380, width: 20, height: 20))
+        == SportsFaceFrame.Square(x: 248, y: 348, side: 52),
+      "face: a square round the face, kept inside; the top middle without one")
+
 print("\(passed) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)

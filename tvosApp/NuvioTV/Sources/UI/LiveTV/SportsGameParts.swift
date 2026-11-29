@@ -215,26 +215,29 @@ private struct SportsMomentRow: View {
     }
 }
 
-/// A moment's sign: a ball, a card, the substitution's arrows, the kind of
-/// score ("TD", "Try").
-/// The live ticker (17i): ESPN's commentary, newest on top; new lines
-/// slide in. The rows take focus, so the list scrolls with it.
+/// The live ticker (17i): ESPN's commentary, newest on top, its title in
+/// the box (the timeline's half titles are too); new lines slide in. The
+/// rows take focus, so the list scrolls with it.
 struct SportsTickerView: View {
     let lines: [SportsTickerLine]
     let event: SportsEvent
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
                 if event.state == .live {
-                    Circle().fill(Color.red).frame(width: 12, height: 12)
+                    SportsLiveDot()
                 }
                 Text(event.state == .live ? L10n.string("livetv_sports_ticker_live", fallback: "Live Ticker")
                                           : L10n.string("livetv_sports_ticker", fallback: "Ticker"))
-                    .font(.system(size: 22, weight: .bold))
-                    .foregroundColor(.white.opacity(0.6))
+                    .textCase(.uppercase)
+                    .font(.system(size: 18, weight: .heavy))
+                    .foregroundColor(.white.opacity(0.7))
+                Rectangle().fill(Color.white.opacity(0.25)).frame(height: 1)
             }
-            .padding(.horizontal, 8)
+            .padding(.horizontal, 22)
+            .padding(.top, 18)
+            .padding(.bottom, 4)
             ScrollView(.vertical, showsIndicators: false) {
                 LazyVStack(spacing: 4) {
                     ForEach(lines) { line in
@@ -242,20 +245,35 @@ struct SportsTickerView: View {
                             .transition(.move(edge: .top).combined(with: .opacity))
                     }
                 }
-                .padding(.vertical, 12)
+                .padding(.vertical, 8)
                 .padding(.horizontal, 8)
                 .animation(.easeOut(duration: 0.35), value: lines.first?.id)
             }
-            .frame(maxHeight: .infinity, alignment: .top)
-            .modifier(LiveTVGlass(shape: RoundedRectangle(cornerRadius: 28, style: .continuous)))
-            .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
         }
         .frame(maxHeight: .infinity, alignment: .top)
+        .modifier(LiveTVGlass(shape: RoundedRectangle(cornerRadius: 28, style: .continuous)))
+        .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
     }
 
     private func color(_ home: Bool?) -> UInt32? {
         let side = home == true ? event.home : (home == false ? event.away : nil)
         return side.map { $0.team.color ?? 0xFF5A5F6B }
+    }
+}
+
+/// "Live": a red dot that fades slowly in and out (as Nuvio's loading
+/// screen breathes), never quite gone.
+struct SportsLiveDot: View {
+    var size: CGFloat = 12
+    @State private var dim = false
+
+    var body: some View {
+        Circle()
+            .fill(Color.red)
+            .frame(width: size, height: size)
+            .opacity(dim ? 0.25 : 1)
+            .animation(.easeInOut(duration: 2.0).repeatForever(autoreverses: true), value: dim)
+            .onAppear { dim = true }
     }
 }
 
@@ -269,10 +287,10 @@ private struct SportsTickerRow: View {
         Button(action: {}) {
             HStack(alignment: .top, spacing: 12) {
                 minute
-                sign.frame(width: 30, height: 30)
+                SportsTickerSign(kind: line.kind, size: 26).frame(width: 30, height: 30)
                 Text(line.text)
                     .font(.system(size: 19, weight: line.isGoal || line.isCard ? .bold : .regular))
-                    .foregroundColor(.white.opacity(line.kind == .other ? 0.75 : 1))
+                    .foregroundColor(.white.opacity(line.isQuiet ? 0.6 : 1))
                     .lineLimit(focused ? 8 : 3)
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -293,47 +311,138 @@ private struct SportsTickerRow: View {
         return .clear
     }
 
+    /// The minute in the team's colour; grey for neither team's line.
     @ViewBuilder
     private var minute: some View {
-        let fill = color ?? 0xFF3A3F4B
-        Text(line.minute.isEmpty ? "–" : line.minute)
+        let text = Text(line.minute.isEmpty ? "–" : line.minute)
             .font(.system(size: 16, weight: .heavy))
             .monospacedDigit()
             .lineLimit(1)
             .minimumScaleFactor(0.6)
             .frame(width: 76, height: 30)
-            .background(Capsule().fill(Color(sportsARGB: fill)))
-            .overlay(Capsule().strokeBorder(Color.black.opacity(SportsColors.isLight(fill) ? 0.35 : 0), lineWidth: 1))
-            .foregroundColor(SportsColors.isLight(fill) ? .black : .white)
-    }
-
-    @ViewBuilder
-    private var sign: some View {
-        switch line.kind {
-        case .goal: SportsMomentSign(kind: .goal, size: 26)
-        case .ownGoal: SportsMomentSign(kind: .ownGoal, size: 26)
-        case .penaltyGoal: SportsMomentSign(kind: .penaltyGoal, size: 26)
-        case .penaltyMiss: SportsMomentSign(kind: .penaltyMiss, size: 26)
-        case .yellow: SportsMomentSign(kind: .yellow, size: 26)
-        case .red: SportsMomentSign(kind: .red, size: 26)
-        case .yellowRed: SportsMomentSign(kind: .yellowRed, size: 26)
-        case .sub: SportsMomentSign(kind: .sub, size: 26)
-        case .shot: symbol("scope", .white.opacity(0.8))
-        case .woodwork: symbol("scope", .orange)
-        case .corner: symbol("flag.fill", .white.opacity(0.8))
-        case .foul: symbol("exclamationmark.triangle.fill", .orange.opacity(0.9))
-        case .offside: symbol("hand.raised.fill", .white.opacity(0.8))
-        case .video: symbol("tv", .white.opacity(0.8))
-        case .whistle: symbol("stopwatch", .white.opacity(0.8))
-        case .other: symbol("text.bubble", .white.opacity(0.45))
+        if let fill = color {
+            text
+                .background(Capsule().fill(Color(sportsARGB: fill)))
+                .overlay(Capsule().strokeBorder(Color.black.opacity(SportsColors.isLight(fill) ? 0.35 : 0), lineWidth: 1))
+                .foregroundColor(SportsColors.isLight(fill) ? .black : .white)
+        } else {
+            text
+                .background(Capsule().fill(Color.white.opacity(0.14)))
+                .foregroundColor(.white.opacity(0.75))
         }
-    }
-
-    private func symbol(_ name: String, _ color: Color) -> some View {
-        Image(systemName: name).font(.system(size: 20, weight: .semibold)).foregroundColor(color)
     }
 }
 
+/// A ticker line's sign, in the timeline's look (`SportsMomentSign`: the
+/// same ball, cards and arrows; white, colour only where it means
+/// something). The goal frame, the corner flag and VAR are drawn.
+struct SportsTickerSign: View {
+    let kind: SportsTickerLine.Kind
+    var size: CGFloat = 26
+
+    var body: some View {
+        Group {
+            switch kind {
+            case .goal: SportsMomentSign(kind: .goal, size: size)
+            case .ownGoal: SportsMomentSign(kind: .ownGoal, size: size)
+            case .penaltyGoal: SportsMomentSign(kind: .penaltyGoal, size: size)
+            case .penaltyMiss: SportsMomentSign(kind: .penaltyMiss, size: size)
+            case .yellow: SportsMomentSign(kind: .yellow, size: size)
+            case .red: SportsMomentSign(kind: .red, size: size)
+            case .yellowRed: SportsMomentSign(kind: .yellowRed, size: size)
+            case .sub: SportsMomentSign(kind: .sub, size: size)
+            case .shot: symbol("figure.soccer")
+            case .shotSaved: symbol("hand.raised.fill")
+            case .shotBlocked: symbol("shield.fill")
+            case .woodwork: woodwork
+            case .corner: corner
+            case .foul: symbol("figure.fall")
+            case .offside: symbol("flag.fill")
+            case .video: video
+            case .whistle: symbol("stopwatch", opacity: 0.5)
+            case .injury: symbol("cross.case.fill", opacity: 0.5)
+            case .other: Color.clear
+            }
+        }
+        .frame(width: size, height: size)
+    }
+
+    private func symbol(_ name: String, opacity: Double = 0.9) -> some View {
+        Image(systemName: name)
+            .font(.system(size: size * 0.75, weight: .semibold))
+            .foregroundColor(.white.opacity(opacity))
+    }
+
+    /// The goal's frame, the ball against the post.
+    private var woodwork: some View {
+        ZStack(alignment: .topTrailing) {
+            SportsGoalFrame()
+                .stroke(Color.white.opacity(0.9), style: StrokeStyle(lineWidth: max(2, size * 0.1), lineCap: .round, lineJoin: .round))
+            Circle().fill(Color.white).frame(width: size * 0.3, height: size * 0.3).offset(x: size * 0.02, y: size * 0.08)
+        }
+        .frame(width: size * 0.9, height: size * 0.8)
+    }
+
+    /// The corner flag on its quarter circle.
+    private var corner: some View {
+        ZStack {
+            SportsCornerArc()
+                .stroke(Color.white.opacity(0.9), style: StrokeStyle(lineWidth: max(2, size * 0.08), lineCap: .round))
+            SportsCornerFlag().fill(Color.white.opacity(0.9))
+        }
+        .frame(width: size * 0.85, height: size * 0.85)
+    }
+
+    private var video: some View {
+        Text("VAR")
+            .font(.system(size: size * 0.32, weight: .heavy))
+            .foregroundColor(.white.opacity(0.9))
+            .padding(.horizontal, 3)
+            .padding(.vertical, 2)
+            .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Color.white.opacity(0.9), lineWidth: 1.5))
+    }
+}
+
+/// Posts and bar, open below.
+private struct SportsGoalFrame: Shape {
+    func path(in r: CGRect) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: r.minX + r.width * 0.08, y: r.maxY))
+        path.addLine(to: CGPoint(x: r.minX + r.width * 0.08, y: r.minY + r.height * 0.25))
+        path.addLine(to: CGPoint(x: r.maxX - r.width * 0.2, y: r.minY + r.height * 0.25))
+        path.addLine(to: CGPoint(x: r.maxX - r.width * 0.2, y: r.maxY))
+        return path
+    }
+}
+
+/// The corner's quarter circle and the flag's pole.
+private struct SportsCornerArc: Shape {
+    func path(in r: CGRect) -> Path {
+        var path = Path()
+        let foot = CGPoint(x: r.minX + r.width * 0.15, y: r.maxY - r.height * 0.1)
+        path.move(to: foot)
+        path.addLine(to: CGPoint(x: foot.x, y: r.minY + r.height * 0.05))
+        path.move(to: CGPoint(x: foot.x + r.width * 0.55, y: foot.y))
+        path.addArc(center: foot, radius: r.width * 0.55, startAngle: .degrees(0), endAngle: .degrees(-90), clockwise: true)
+        return path
+    }
+}
+
+/// The flag at the top of the pole.
+private struct SportsCornerFlag: Shape {
+    func path(in r: CGRect) -> Path {
+        var path = Path()
+        let x = r.minX + r.width * 0.15
+        path.move(to: CGPoint(x: x, y: r.minY + r.height * 0.05))
+        path.addLine(to: CGPoint(x: r.maxX - r.width * 0.05, y: r.minY + r.height * 0.2))
+        path.addLine(to: CGPoint(x: x, y: r.minY + r.height * 0.38))
+        path.closeSubpath()
+        return path
+    }
+}
+
+/// A moment's sign: a ball, a card, the substitution's arrows, the kind of
+/// score ("TD", "Try").
 struct SportsMomentSign: View {
     let kind: SportsMoment.Kind
     var tag: String? = nil

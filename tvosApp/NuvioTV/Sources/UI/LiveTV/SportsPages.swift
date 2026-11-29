@@ -415,10 +415,14 @@ struct SportsGameLine: View {
 /// A league table on a glass panel, the same on the Tables page and a
 /// game's page: each group, zones as a coloured edge with their names
 /// below, the teams you follow starred, the game's teams marked (and
-/// scrolled to), every other row shaded.
+/// scrolled to), every other row shaded. Football with games on: the live
+/// table (round 17j): their scores counted, each such team's game beside
+/// its name, an arrow for the places won or lost.
 struct SportsStandingsTable: View {
     /// Clubs' names in your language (redraws when they arrive).
     @ObservedObject private var names = SportsTeamNames.shared
+    /// The games on (the live table).
+    @ObservedObject private var store = SportsStore.shared
     let standings: SportsStandings
     let league: League
     /// The game's teams (a game's page).
@@ -428,23 +432,39 @@ struct SportsStandingsTable: View {
 
     var body: some View {
         let zones = Array(Set(standings.groups.flatMap { $0.rows.compactMap(\.zone) })).sorted { $0.label < $1.label }
+        let live = store.liveTable(standings, league: league)
+        let shown = live?.standings ?? standings
         ScrollViewReader { proxy in
             ScrollView(.vertical, showsIndicators: false) {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(standings.groups, id: \.name) { group in
-                        if let title = standings.groups.count > 1 ? group.name : SportsStandings.phaseName(group.name, league: league.name) {
+                    if live != nil {
+                        HStack(spacing: 10) {
+                            SportsLiveDot()
+                            Text(L10n.string("livetv_sports_live_table", fallback: "Live Table"))
+                                .textCase(.uppercase)
+                                .font(.system(size: 18, weight: .heavy))
+                                .foregroundColor(.white.opacity(0.7))
+                        }
+                        .padding(.horizontal, 20)
+                        .padding(.top, 8)
+                        .padding(.bottom, 4)
+                    }
+                    ForEach(shown.groups, id: \.name) { group in
+                        if let title = shown.groups.count > 1 ? group.name : SportsStandings.phaseName(group.name, league: league.name) {
                             Text(title)
                                 .font(.system(size: 24, weight: .bold))
                                 .padding(.top, 18)
                                 .padding(.bottom, 6)
                                 .padding(.horizontal, 20)
                         }
-                        head
+                        head(live: live != nil)
                         ForEach(Array(group.rows.enumerated()), id: \.offset) { index, row in
                             SportsTableRowView(row: row, name: names.full(row, league: league), columns: standings.columns,
                                                mine: settings.isFollowed(row.team(in: league)),
                                                marked: highlight.contains(row.id),
-                                               shaded: index % 2 == 1, onFocus: { onFocus(row) })
+                                               shaded: index % 2 == 1,
+                                               live: live != nil, move: live?.moves[row.id], chip: live?.chips[row.id],
+                                               onFocus: { onFocus(row) })
                                 .id(SportsStandings.rowKey(league: league.id, group: group.name, team: row.id))
                         }
                     }
@@ -476,9 +496,9 @@ struct SportsStandingsTable: View {
         .id(league.id)
     }
 
-    private var head: some View {
+    private func head(live: Bool) -> some View {
         HStack(spacing: 0) {
-            Text("#").frame(width: 66, alignment: .leading)
+            Text("#").frame(width: live ? 90 : 66, alignment: .leading)
             Text(L10n.string("livetv_sports_team", fallback: "Team")).frame(maxWidth: .infinity, alignment: .leading)
             ForEach(standings.columns, id: \.key) { column in
                 Text(column.label).frame(width: SportsTableRowView.width(column.key))
@@ -502,6 +522,12 @@ private struct SportsTableRowView: View {
     /// One of the game's teams (a game's page).
     var marked = false
     var shaded = false
+    /// The live table: a column for the arrows.
+    var live = false
+    /// Places won (+) or lost (−) live.
+    var move: Int? = nil
+    /// The team's game on now.
+    var chip: SportsLiveTable.Chip? = nil
     var onFocus: () -> Void = {}
     @FocusState private var focused: Bool
 
@@ -525,6 +551,10 @@ private struct SportsTableRowView: View {
                 Text("\(row.pos)")
                     .font(.system(size: 22, weight: .bold))
                     .frame(width: 46, alignment: .leading)
+                if live {
+                    SportsTableMove(move: move ?? 0, focused: focused)
+                        .frame(width: 24, alignment: .leading)
+                }
                 ZStack {
                     Circle().fill(Color.white.opacity(0.92))
                     if let url = SportsTeamLogo.url(row.logo, size: 40) {
@@ -541,6 +571,9 @@ private struct SportsTableRowView: View {
                         Image(systemName: "star.fill")
                             .font(.system(size: 16, weight: .bold))
                             .foregroundColor(focused ? .black : LiveTVTheme.accent)
+                    }
+                    if let chip {
+                        SportsLiveChip(chip: chip, focused: focused)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -564,6 +597,70 @@ private struct SportsTableRowView: View {
         .buttonStyle(LiveTVInvisibleButtonStyle())
         .focused($focused)
         .onChange(of: focused) { _, now in if now { onFocus() } }
+    }
+}
+
+/// The live table's arrow: up green, down red, a small ring when the
+/// team holds its place.
+private struct SportsTableMove: View {
+    let move: Int
+    let focused: Bool
+
+    var body: some View {
+        if move > 0 {
+            Image(systemName: "arrowtriangle.up.fill")
+                .font(.system(size: 13, weight: .bold))
+                .foregroundColor(Color(red: 0.2, green: 0.78, blue: 0.45))
+        } else if move < 0 {
+            Image(systemName: "arrowtriangle.down.fill")
+                .font(.system(size: 13, weight: .bold))
+                .foregroundColor(Color(red: 1, green: 0.38, blue: 0.38))
+        } else {
+            Circle()
+                .strokeBorder((focused ? Color.black : Color.white).opacity(0.35), lineWidth: 1.5)
+                .frame(width: 9, height: 9)
+        }
+    }
+}
+
+/// A team's game on now beside its name in the live table: both logos and
+/// the score, the edge green while it wins, red while it loses, grey level
+/// (fainter once the game has ended).
+private struct SportsLiveChip: View {
+    let chip: SportsLiveTable.Chip
+    let focused: Bool
+
+    var body: some View {
+        HStack(spacing: 6) {
+            logo(chip.homeLogo)
+            Text("\(chip.homeGoals)–\(chip.awayGoals)")
+                .font(.system(size: 17, weight: .heavy))
+                .monospacedDigit()
+                .lineLimit(1)
+                .fixedSize()
+            logo(chip.awayLogo)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .background(Capsule().fill((focused ? Color.black : Color.white).opacity(0.08)))
+        .overlay(Capsule().strokeBorder(tint.opacity(chip.live ? 1 : 0.55), lineWidth: 2))
+    }
+
+    private var tint: Color {
+        switch chip.outcome {
+        case 1: return Color(red: 0.2, green: 0.78, blue: 0.45)
+        case -1: return Color(red: 1, green: 0.38, blue: 0.38)
+        default: return Color.gray
+        }
+    }
+
+    private func logo(_ link: String?) -> some View {
+        ZStack {
+            Circle().fill(Color.white.opacity(0.92))
+            SportsImage(url: SportsTeamLogo.url(link, size: 22), pixels: SportsImageSize.bucket(22)) { Color.clear }
+                .padding(3)
+        }
+        .frame(width: 22, height: 22)
     }
 }
 

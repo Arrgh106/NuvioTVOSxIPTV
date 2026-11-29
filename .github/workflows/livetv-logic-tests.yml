@@ -44,6 +44,8 @@ on:
       - 'tvosApp/NuvioTV/Sources/Core/LiveTV/SportsTeamNaming.swift'
       - 'tvosApp/NuvioTV/Sources/Core/LiveTV/SportsHighlights.swift'
       - 'tvosApp/NuvioTV/Sources/Core/LiveTV/SportsTicker.swift'
+      - 'tvosApp/NuvioTV/Sources/Core/LiveTV/SportsLiveTable.swift'
+      - 'tvosApp/NuvioTV/Sources/Core/LiveTV/SportsFaceFrame.swift'
       - 'Tests/LiveTVLogic/**'
       - '.github/workflows/livetv-logic-tests.yml'
   pull_request:
@@ -84,6 +86,8 @@ on:
       - 'tvosApp/NuvioTV/Sources/Core/LiveTV/SportsTeamNaming.swift'
       - 'tvosApp/NuvioTV/Sources/Core/LiveTV/SportsHighlights.swift'
       - 'tvosApp/NuvioTV/Sources/Core/LiveTV/SportsTicker.swift'
+      - 'tvosApp/NuvioTV/Sources/Core/LiveTV/SportsLiveTable.swift'
+      - 'tvosApp/NuvioTV/Sources/Core/LiveTV/SportsFaceFrame.swift'
       - 'Tests/LiveTVLogic/**'
 
 concurrency:
@@ -139,6 +143,8 @@ jobs:
             tvosApp/NuvioTV/Sources/Core/LiveTV/SportsTeamNaming.swift \
             tvosApp/NuvioTV/Sources/Core/LiveTV/SportsHighlights.swift \
             tvosApp/NuvioTV/Sources/Core/LiveTV/SportsTicker.swift \
+            tvosApp/NuvioTV/Sources/Core/LiveTV/SportsLiveTable.swift \
+            tvosApp/NuvioTV/Sources/Core/LiveTV/SportsFaceFrame.swift \
             Tests/LiveTVLogic/main.swift \
             -o livetv-tests
           ./livetv-tests

@@ -4,7 +4,9 @@ import Foundation
 struct SportsTickerLine: Hashable, Sendable, Identifiable {
     enum Kind: String, Sendable {
         case goal, ownGoal, penaltyGoal, penaltyMiss, yellow, red, yellowRed, sub
-        case shot, woodwork, corner, foul, offside, video, whistle, other
+        /// Shots: off target, saved, blocked, against the post or bar.
+        case shot, shotSaved, shotBlocked, woodwork
+        case corner, foul, offside, video, whistle, injury, other
     }
 
     /// ESPN's sequence: the order in the game.
@@ -19,6 +21,8 @@ struct SportsTickerLine: Hashable, Sendable, Identifiable {
     /// Goals and cards stand out.
     var isGoal: Bool { [.goal, .ownGoal, .penaltyGoal].contains(kind) }
     var isCard: Bool { [.yellow, .red, .yellowRed].contains(kind) }
+    /// Not a scene of the game: kick-off, half-time, line-ups, delays.
+    var isQuiet: Bool { [.whistle, .injury, .other].contains(kind) }
 }
 
 /// Fork (Live TV step 17i): ESPN's commentary of a football game, in the
@@ -26,7 +30,8 @@ struct SportsTickerLine: Hashable, Sendable, Identifiable {
 /// Overview shows it instead of the odds once the game has started. Only
 /// where ESPN writes a real ticker (the big leagues); where it repeats the
 /// key events only (2. Bundesliga, Süper Lig) there is none. English, as
-/// ESPN writes it. Pure, tested in Tests/LiveTVLogic.
+/// ESPN writes it. A foul and the free kick it gives are one line.
+/// Pure, tested in Tests/LiveTVLogic.
 enum SportsTicker {
     private typealias JSON = [String: Any]
 
@@ -55,12 +60,38 @@ enum SportsTicker {
                 minute: minute.trimmingCharacters(in: .whitespaces),
                 text: text, kind: kind(slug, text: text), home: side))
         }
-        return out.sorted { $0.id > $1.id }
+        return mergeFouls(out.sorted { $0.id < $1.id }).sorted { $0.id > $1.id }
     }
 
     static func lines(_ data: Data, homeNames: [String], awayNames: [String]) -> [SportsTickerLine] {
         guard let root = (try? JSONSerialization.jsonObject(with: data)) as? JSON else { return [] }
         return lines(root, homeNames: homeNames, awayNames: awayNames)
+    }
+
+    /// ESPN writes a foul twice, one after the other: "X wins a free kick…"
+    /// and "Foul by Y (Team)." One line: "Foul by Y (Team). X wins a free
+    /// kick…". `lines`: oldest first.
+    static func mergeFouls(_ lines: [SportsTickerLine]) -> [SportsTickerLine] {
+        var out: [SportsTickerLine] = []
+        var index = 0
+        while index < lines.count {
+            let line = lines[index]
+            if index + 1 < lines.count {
+                let next = lines[index + 1]
+                let pair = [line, next]
+                if line.kind == .foul, next.kind == .foul, line.minute == next.minute, line.home == next.home,
+                   let foul = pair.first(where: { $0.text.lowercased().hasPrefix("foul by") }),
+                   let won = pair.first(where: { $0.text.lowercased().contains("wins a free kick") }), foul != won {
+                    out.append(SportsTickerLine(id: max(line.id, next.id), minute: line.minute,
+                                                text: foul.text + " " + won.text, kind: .foul, home: foul.home))
+                    index += 2
+                    continue
+                }
+            }
+            out.append(line)
+            index += 1
+        }
+        return out
     }
 
     /// What a line is, by ESPN's play type ("goal---volley", "yellow-card")
@@ -79,13 +110,16 @@ enum SportsTicker {
         if s.contains("yellow-card") { return .yellow }
         if s.contains("substitution") { return .sub }
         if s.contains("woodwork") { return .woodwork }
-        if s.contains("shot") || s.contains("attempt") { return .shot }
+        if s.contains("on-target") || s.contains("saved") || t.hasPrefix("attempt saved") { return .shotSaved }
+        if s.contains("blocked") || t.hasPrefix("attempt blocked") { return .shotBlocked }
+        if s.contains("shot") || s.contains("attempt") || t.hasPrefix("attempt missed") { return .shot }
         if s.contains("corner") { return .corner }
         if s.contains("offside") { return .offside }
         if s.contains("foul") || s.contains("handball") { return .foul }
         if s.hasPrefix("var") { return .video }
-        if ["halftime", "half-time", "kickoff", "kick-off", "end-regular-time", "end-delay", "start-delay", "full-time",
-            "extra-time", "start", "end"].contains(where: { s.hasPrefix($0) }) {
+        if s.contains("delay") { return t.contains("injur") ? .injury : .other }
+        if ["halftime", "half-time", "kickoff", "kick-off", "end-regular-time", "full-time", "extra-time", "start", "end"]
+            .contains(where: { s.hasPrefix($0) }) {
             return .whistle
         }
         if s.isEmpty, ["half begins", "half ends", "match ends", "second half", "first half", "extra time"].contains(where: { t.contains($0) }) {

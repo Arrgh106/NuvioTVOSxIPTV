@@ -360,8 +360,12 @@ struct SportsPlayerPhoto: View {
     var body: some View {
         ZStack {
             Circle().fill(color)
-            if let url = leader.headshot.flatMap(URL.init(string:)) ?? photos.image(query) {
+            if let url = leader.headshot.flatMap(URL.init(string:)) {
+                // ESPN's headshot: already a portrait.
                 SportsImage(url: url, fill: true) { number }
+            } else if let url = photos.image(query) {
+                // Wikidata's: a whole picture, cut round the face.
+                SportsFaceImage(url: url) { number }
             } else {
                 number
             }

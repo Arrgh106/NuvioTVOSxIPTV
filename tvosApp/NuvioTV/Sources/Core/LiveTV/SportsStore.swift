@@ -389,6 +389,11 @@ final class SportsStore: ObservableObject {
             pending = 0
         }
         await refreshSchedules(now: now)
+        // Tables shown with games on: asked again (five minutes), so the
+        // live table sees when the feed counts a game.
+        for league in SportsSettings.shared.shownLeagues where standings[league.id] != nil && !recentGames(league, now: now).isEmpty {
+            await loadStandings(league)
+        }
         // The days either side, quietly: switching day shows them at once.
         if !Task.isCancelled {
             let around = [offset - 1, offset + 1].filter { (-Self.daysBack...Self.daysAhead).contains($0) }
@@ -673,10 +678,12 @@ final class SportsStore: ObservableObject {
 
     // MARK: Tables (17d)
 
-    /// A league's table (kept an hour).
+    /// A league's table (kept an hour; five minutes while its games are on
+    /// or just ended: the live table waits for the feed to count them).
     @discardableResult
     func loadStandings(_ league: League) async -> SportsStandings? {
-        if let at = standingsAt[league.id], Date().timeIntervalSince(at) < 3600, let kept = standings[league.id] { return kept }
+        let maxAge: TimeInterval = recentGames(league, now: Date()).isEmpty ? 3600 : 300
+        if let at = standingsAt[league.id], Date().timeIntervalSince(at) < maxAge, let kept = standings[league.id] { return kept }
         // Asked already: its answer lands in `standings`.
         guard !standingsLoading.contains(league.id) else { return standings[league.id] }
         standingsLoading.insert(league.id)
@@ -698,6 +705,61 @@ final class SportsStore: ObservableObject {
             UserDefaults.standard.set(Array(noTable), forKey: Self.noTableKey)
         }
         return table ?? standings[league.id]
+    }
+
+    // MARK: Live table (round 17j)
+
+    /// What the table counted when a game was first seen (by game id): its
+    /// teams' games played then; empty when the table counts it already.
+    /// The game is added while the table still shows those numbers.
+    private var liveBaseline: [String: [String: Int]] = [:]
+
+    /// A league's games on now or ended in the last four hours.
+    private func recentGames(_ league: League, now: Date) -> [SportsEvent] {
+        guard league.sport == .football else { return [] }
+        var seen: Set<String> = []
+        var out: [SportsEvent] = []
+        let prefix = league.id + "|"
+        for (key, board) in boards where key.hasPrefix(prefix) {
+            for event in board.events where event.state != .pre && event.start <= now
+                && now.timeIntervalSince(event.start) < 4 * 3600 && seen.insert(event.id).inserted {
+                let fixed = SportsStale.fix(event, sport: league.sport, now: now)
+                if fixed.state == .live || fixed.state == .post { out.append(fixed) }
+            }
+        }
+        return out
+    }
+
+    /// `table` with the league's games on now (and those just ended it
+    /// doesn't count yet) counted at their score; nil when there are none
+    /// (or their scores are hidden).
+    func liveTable(_ table: SportsStandings, league: League, now: Date = Date()) -> SportsLiveTable.Result? {
+        guard league.sport == .football, table.kind == .table else { return nil }
+        let games = recentGames(league, now: now)
+        guard !games.isEmpty else { return nil }
+        var played: [String: Int] = [:]
+        for group in table.groups {
+            for row in group.rows { played[row.id] = Int(row.values["gamesPlayed"] ?? "") }
+        }
+        if liveBaseline.count > 300 { liveBaseline.removeAll() }
+        let asked = standingsAt[league.id] ?? .distantPast
+        var counted: [SportsLiveTable.Game] = []
+        for event in games where !SportsSettings.shared.hides(event) {
+            guard let home = event.home, let away = event.away,
+                  let homeGoals = Int(home.score ?? ""), let awayGoals = Int(away.score ?? ""),
+                  let homePlayed = played[home.team.id], let awayPlayed = played[away.team.id] else { continue }
+            if liveBaseline[event.id] == nil {
+                // Seen first after it ended, in a table asked well after
+                // the kick-off: the table has it.
+                let inTable = event.state == .post && asked > event.start.addingTimeInterval(150 * 60)
+                liveBaseline[event.id] = inTable ? [:] : [home.team.id: homePlayed, away.team.id: awayPlayed]
+            }
+            guard let base = liveBaseline[event.id], base[home.team.id] == homePlayed, base[away.team.id] == awayPlayed else { continue }
+            counted.append(SportsLiveTable.Game(id: event.id, home: home.team.id, away: away.team.id,
+                                                homeGoals: homeGoals, awayGoals: awayGoals,
+                                                homeLogo: home.team.logo, awayLogo: away.team.logo, live: event.state == .live))
+        }
+        return SportsLiveTable.apply(table, games: counted)
     }
 
     // MARK: A game's page (17c)
