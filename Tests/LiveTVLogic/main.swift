@@ -1468,8 +1468,8 @@ let tickerJSON = Data(#"{"keyEvents":[{"id":"1"}],"commentary":[{"sequence":0,"t
 let ticker = SportsTicker.lines(tickerJSON, homeNames: ["SC Freiburg", "Freiburg"], awayNames: ["RB Leipzig", "Leipzig"])
 check(ticker.map(\.id) == [3, 2, 1, 0] && ticker[0].kind == .goal && ticker[0].home == false && ticker[0].minute == "90'+3'"
       && ticker[1].isCard && ticker[1].home == true && ticker[2].kind == .corner && ticker[3].kind == .whistle
-      && ticker[3].home == nil && ticker[3].minute.isEmpty,
-      "ticker: newest first, what each line is, whose")
+      && ticker[3].home == nil && ticker[3].minute == "0'",
+      "ticker: newest first, what each line is, whose; the kick-off at 0'")
 check(SportsTicker.lines(Data(#"{"keyEvents":[{"id":"1"},{"id":"2"}],"commentary":[{"sequence":0,"text":"Goal!"},{"sequence":1,"text":"Goal!"}]}"#.utf8),
                          homeNames: [], awayNames: []).isEmpty,
       "ticker: none where ESPN only repeats the key events")
@@ -1547,6 +1547,38 @@ check(portrait == SportsFaceFrame.Square(x: 67, y: 27, side: 156)
       && SportsFaceFrame.square(width: 300, height: 400, face: (x: 280, y: 380, width: 20, height: 20))
         == SportsFaceFrame.Square(x: 248, y: 348, side: 52),
       "face: a square round the face, kept inside; the top middle without one")
+
+// Round 17j, second part: the end as one line, lines taken apart.
+let ending = SportsTicker.lines(Data(#"{"keyEvents":[],"commentary":[{"sequence":0,"time":{"displayValue":""},"text":"Lineups are announced and players are warming up."},{"sequence":112,"time":{"displayValue":"90'+5'"},"text":"Second Half ends, Freiburg 2, RB Leipzig 2.","play":{"type":{"type":"end-regular-time"}}},{"sequence":113,"time":{"displayValue":""},"text":"Match ends, Freiburg 2, RB Leipzig 2."}]}"#.utf8),
+                                homeNames: [], awayNames: [])
+check(ending.count == 2 && ending[0].minute == "90'+5'" && ending[0].text.hasPrefix("Match ends")
+      && ending[0].info.headline == "FULL TIME" && ending[0].info.score == "2–2" && ending[1].minute.isEmpty,
+      "ticker: Match ends with the final whistle's minute, one line; line-ups without a minute")
+let goalInfo = SportsTicker.describe("Goal! Borussia Dortmund 1, Bayer 04 Leverkusen 2. Equi Fernández (Bayer 04 Leverkusen) header from very close range to the bottom left corner. Assisted by Alejandro Grimaldo with a cross.", kind: .goal)
+check(goalInfo.headline == "GOAL" && goalInfo.score == "1–2" && goalInfo.who == "Equi Fernández"
+      && goalInfo.team == "Bayer 04 Leverkusen"
+      && goalInfo.detail == "Header from very close range to the bottom left corner · Assist: Alejandro Grimaldo with a cross",
+      "ticker: a goal taken apart (score, scorer, how, assist)")
+let subInfo = SportsTicker.describe("Substitution, RB Leipzig. Ridle Baku replaces Benjamin Henrichs because of an injury.", kind: .sub)
+let blockInfo = SportsTicker.describe("Attempt blocked. Derry Scherhant (Freiburg) right footed shot from the left side of the box is blocked. Assisted by Cyriaque Irié.", kind: .shotBlocked)
+let foulInfo = SportsTicker.describe("Foul by David Raum (RB Leipzig). Matthias Ginter (Freiburg) wins a free kick in the defensive half.", kind: .foul)
+check(subInfo.playerIn == "Ridle Baku" && subInfo.playerOut == "Benjamin Henrichs" && subInfo.team == "RB Leipzig"
+      && subInfo.detail == "Injury"
+      && blockInfo.headline == "SHOT BLOCKED" && blockInfo.who == "Derry Scherhant"
+      && blockInfo.detail == "Right footed shot from the left side of the box is blocked · Assist: Cyriaque Irié"
+      && foulInfo.who == "David Raum" && foulInfo.detail == "Free kick: Matthias Ginter · In the defensive half",
+      "ticker: a substitution, a blocked shot, a foul taken apart")
+let cornerInfo = SportsTicker.describe("Corner, Freiburg. Conceded by Maxime Estève.", kind: .corner)
+let offsideInfo = SportsTicker.describe("Offside, Freiburg. Lucas Höler tries a through ball, but Keisuke Goto is caught offside.", kind: .offside)
+let addedInfo = SportsTicker.describe("Fourth official has announced 4 minutes of added time.", kind: .other)
+let cardInfo = SportsTicker.describe("Neil El Aynaoui (RB Leipzig) is shown the yellow card for a bad foul.", kind: .yellow)
+let oddInfo = SportsTicker.describe("Something new happens.", kind: .other)
+check(cornerInfo.team == "Freiburg" && cornerInfo.detail == "Conceded by Maxime Estève"
+      && offsideInfo.who == "Keisuke Goto" && offsideInfo.detail == "Through ball: Lucas Höler"
+      && addedInfo.headline == "ADDED TIME" && addedInfo.score == "+4"
+      && cardInfo.who == "Neil El Aynaoui" && cardInfo.detail == "For a bad foul"
+      && oddInfo.headline.isEmpty && oddInfo.detail == "Something new happens",
+      "ticker: corner, offside, added time, a card; unknown words kept")
 
 print("\(passed) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)

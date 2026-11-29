@@ -30,8 +30,11 @@ struct SportsGamePage: View {
     @State private var showingOthers = false
     /// The backdrop, kept for the page (see `keepFresh`).
     @State private var scene: SportsScene?
-    /// Watch's focus (back from watching).
+    /// Watch's focus (back from watching), the tabs' (on opening).
     @FocusState private var pageFocus: String?
+    /// The tabs got focus once (they come with the summary, after the
+    /// system has placed focus: it would land on the timeline).
+    @State private var tabsFocused = false
     @Namespace private var focusSpace
 
     enum Tab: String, CaseIterable, Identifiable {
@@ -88,6 +91,7 @@ struct SportsGamePage: View {
             // Back from watching it: the tab it was on, focus on Watch.
             guard let back = Self.returning, back.eventID == eventID else { return }
             Self.returning = nil
+            tabsFocused = true
             tab = back.tab
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { pageFocus = Self.watchFocus }
         }
@@ -117,7 +121,10 @@ struct SportsGamePage: View {
                     if first {
                         gettingMore = SportsAPIFootballStore.shared.hasKey && SportsAPIFootball.leagueIDs[fresh.leagueId] != nil
                     }
-                    if let found = await store.extras(for: fresh) { extras = found }
+                    if let found = await store.extras(for: fresh) {
+                        extras = found
+                        wantPhotos(fresh, extras: found)
+                    }
                     gettingMore = false
                     // The teams' places in the head (kept an hour), after
                     // the summary: it doesn't wait for the table.
@@ -142,6 +149,17 @@ struct SportsGamePage: View {
                 }
             }
             try? await Task.sleep(nanoseconds: 30_000_000_000)
+        }
+    }
+
+    /// The top players' photos looked up as soon as the summary is in
+    /// (round 17j), not when Top Players opens: they're there by then.
+    private func wantPhotos(_ event: SportsEvent, extras: SportsGameExtras) {
+        for person in extras.performers.prefix(10) where person.photo == nil {
+            let home = person.teamId == event.home?.team.id
+            guard let team = (home ? event.home : event.away)?.team else { continue }
+            SportsVenueStore.shared.want(SportsVenueQuery(team: team.fullName.isEmpty ? team.name : team.fullName,
+                                                          player: person.name))
         }
     }
 
@@ -230,12 +248,22 @@ struct SportsGamePage: View {
             } else {
                 HStack(spacing: 14) {
                     ForEach(list) { item in
-                        SportsChip(title: item.title, selected: tab == item) { tab = item }
-                            .prefersDefaultFocus(item == list.first, in: focusSpace)
+                        SportsChip(title: item.title, selected: tab == item, focus: $pageFocus, focusID: "tab." + item.rawValue) {
+                            tab = item
+                        }
+                        .prefersDefaultFocus(item == list.first, in: focusSpace)
                     }
                 }
                 .focusSection()
                 .frame(maxWidth: .infinity)
+                // Opening: the open tab's pill (Overview), not the first
+                // line of the timeline that came at the same moment.
+                .onAppear {
+                    guard !tabsFocused else { return }
+                    tabsFocused = true
+                    let first = list.contains(tab) ? tab : list[0]
+                    DispatchQueue.main.async { pageFocus = "tab." + first.rawValue }
+                }
                 if let extras {
                     GeometryReader { box in
                         tabContent(list.contains(tab) ? tab : list[0], event: event, league: league, extras: extras,
@@ -399,7 +427,9 @@ struct SportsGamePage: View {
                 return
             }
             Self.returning = (eventID, .highlights)
-            let meta = NuvioMeta(id: "sports:highlight:\(video.id)", name: video.title, logoUrl: nil, type: "sports")
+            // A video of fixed length, as a film's trailer ("sports" would
+            // make the player treat it as live: no seeking).
+            let meta = NuvioMeta(id: "sports:highlight:\(video.id)", name: video.title, logoUrl: nil, type: "movie")
             let game = eventID
             dismiss()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
@@ -551,29 +581,44 @@ struct SportsGamePage: View {
         .frame(maxWidth: 1000)
     }
 
-    /// The leaders, each team's in turn, with their pictures.
+    /// The leaders, each team's in turn, with their pictures; the right
+    /// column mirrored (picture outside, the number towards the middle), so
+    /// each number stands by its own player, the two face each other.
     private func leaders(_ event: SportsEvent, extras: SportsGameExtras) -> some View {
         LazyVGrid(columns: [GridItem(.flexible(), spacing: 30), GridItem(.flexible(), spacing: 30)], alignment: .leading, spacing: 18) {
-            ForEach(Array(extras.performers.prefix(10).enumerated()), id: \.offset) { _, person in
+            ForEach(Array(extras.performers.prefix(10).enumerated()), id: \.offset) { offset, person in
                 let home = person.teamId == event.home?.team.id
                 let team = (home ? event.home : event.away)?.team
+                let right = offset % 2 == 1
+                let photo = SportsPlayerPhoto(
+                    leader: SportsTeamLeader(category: person.category, name: person.name, value: person.line, headshot: person.photo),
+                    color: teamColor(event, home: home),
+                    fill: (home ? event.home : event.away)?.team.color ?? (home ? 0xFF3A6EA5 : 0xFFB5523B),
+                    altColor: (home ? event.home : event.away)?.team.altColor,
+                    team: team.map { $0.fullName.isEmpty ? $0.name : $0.fullName }, size: 70)
+                    .overlay(Circle().strokeBorder(teamColor(event, home: home), lineWidth: 3))
+                let texts = VStack(alignment: right ? .trailing : .leading, spacing: 3) {
+                    Text(person.category).font(.system(size: 16, weight: .bold)).foregroundColor(.white.opacity(0.55))
+                    Text([person.name, person.position].compactMap { $0 }.joined(separator: " · "))
+                        .font(.system(size: 21, weight: .bold)).lineLimit(1)
+                }
+                let value = Text(person.line)
+                    .font(.system(size: person.line.count > 6 ? 19 : 28, weight: .heavy))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
                 HStack(spacing: 16) {
-                    SportsPlayerPhoto(
-                        leader: SportsTeamLeader(category: person.category, name: person.name, value: person.line, headshot: person.photo),
-                        color: teamColor(event, home: home),
-                        team: team.map { $0.fullName.isEmpty ? $0.name : $0.fullName }, size: 70)
-                        .overlay(Circle().strokeBorder(teamColor(event, home: home), lineWidth: 3))
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(person.category).font(.system(size: 16, weight: .bold)).foregroundColor(.white.opacity(0.55))
-                        Text([person.name, person.position].compactMap { $0 }.joined(separator: " · "))
-                            .font(.system(size: 21, weight: .bold)).lineLimit(1)
+                    if right {
+                        value
+                        Spacer(minLength: 10)
+                        texts
+                        photo
+                    } else {
+                        photo
+                        texts
+                        Spacer(minLength: 10)
+                        value
                     }
-                    Spacer(minLength: 10)
-                    Text(person.line)
-                        .font(.system(size: person.line.count > 6 ? 19 : 28, weight: .heavy))
-                        .monospacedDigit()
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
                 }
             }
         }

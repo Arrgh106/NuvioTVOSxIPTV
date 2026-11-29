@@ -72,6 +72,12 @@ enum SportsVenues {
     }
 
     /// A Commons file at backdrop size.
+    /// A player's photo asked 500 pixels wide (a disc), not the
+    /// backdrop's 1920.
+    static func playerSized(_ link: String) -> String {
+        link.replacingOccurrences(of: "?width=1920", with: "?width=500")
+    }
+
     static func fileURL(_ file: String) -> String? {
         let name = file.replacingOccurrences(of: " ", with: "_")
         guard let encoded = name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) else { return nil }

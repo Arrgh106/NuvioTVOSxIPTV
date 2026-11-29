@@ -8,7 +8,8 @@ import SwiftUI
 
 /// What happened, team by team: the left team's moments on the left, the
 /// right team's on the right, the minute between them; a section per half,
-/// period, quarter or inning, with the score at its end. Each line takes
+/// period, quarter or inning, with the score at its end. Newest on top
+/// (the latest half first), as the live ticker beside it. Each line takes
 /// focus, so the remote scrolls through a long game.
 struct SportsTimeline: View {
     let moments: [SportsMoment]
@@ -18,13 +19,13 @@ struct SportsTimeline: View {
     var body: some View {
         let leftHome = league.sport.homeFirst
         let sections = SportsMoments.sections(moments)
-        // While it's on, the newest moment in sight (it's at the bottom).
+        // The newest on top: new moments come in there.
         let newest = sections.last?.items.last?.index
         ScrollViewReader { proxy in
             ScrollView(.vertical, showsIndicators: false) {
                 LazyVStack(spacing: 6) {
                     // No logos on top: the page's head shows the sides.
-                    ForEach(sections, id: \.period) { section in
+                    ForEach(Array(sections.reversed()), id: \.period) { section in
                         if sections.count > 1 || section.period > 0 {
                             SportsPeriodHeader(title: SportsTimeline.periodTitle(league.sport, section.period),
                                                score: section.items.last(where: { $0.moment.score != nil })?.moment.score
@@ -32,31 +33,28 @@ struct SportsTimeline: View {
                         }
                         // Each moment's own number in the whole game (a section's
                         // own count would repeat from one half to the next).
-                        ForEach(section.items, id: \.index) { item in
+                        ForEach(Array(section.items.reversed()), id: \.index) { item in
                             SportsMomentRow(moment: item.moment, leftHome: leftHome, color: argb(item.moment.home))
                                 .id(item.index)
+                                .transition(.move(edge: .top).combined(with: .opacity))
                         }
                     }
                 }
                 .padding(.vertical, 18)
                 .padding(.horizontal, 10)
+                .animation(.easeOut(duration: 0.35), value: newest)
             }
-            .onAppear { follow(newest, proxy: proxy, animated: false) }
-            .onChange(of: newest) { _, now in follow(now, proxy: proxy, animated: true) }
+            .onChange(of: newest) { _, now in follow(now, proxy: proxy) }
         }
         .frame(maxHeight: .infinity, alignment: .top)
         .modifier(LiveTVGlass(shape: RoundedRectangle(cornerRadius: 28, style: .continuous)))
         .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
     }
 
-    /// Live only: after the game it reads from the start.
-    private func follow(_ index: Int?, proxy: ScrollViewProxy, animated: Bool) {
+    /// A new moment while it's on: back to the top, where it comes in.
+    private func follow(_ index: Int?, proxy: ScrollViewProxy) {
         guard event.state == .live, let index else { return }
-        if animated {
-            withAnimation(.easeInOut(duration: 0.35)) { proxy.scrollTo(index, anchor: .bottom) }
-        } else {
-            DispatchQueue.main.async { proxy.scrollTo(index, anchor: .bottom) }
-        }
+        withAnimation(.easeInOut(duration: 0.35)) { proxy.scrollTo(index, anchor: .top) }
     }
 
     private func argb(_ home: Bool?) -> UInt32 {
@@ -277,6 +275,9 @@ struct SportsLiveDot: View {
     }
 }
 
+/// A ticker line read at a glance: what happened (and the score), who, the
+/// rest small. Goals stand out by a bar in the team's colour and a larger
+/// title; only the line in focus is light.
 private struct SportsTickerRow: View {
     let line: SportsTickerLine
     /// The team's colour (0xAARRGGBB) for the minute; nil: neither team's.
@@ -284,43 +285,95 @@ private struct SportsTickerRow: View {
     @FocusState private var focused: Bool
 
     var body: some View {
+        let info = line.info
         Button(action: {}) {
             HStack(alignment: .top, spacing: 12) {
                 minute
                 SportsTickerSign(kind: line.kind, size: 26).frame(width: 30, height: 30)
-                Text(line.text)
-                    .font(.system(size: 19, weight: line.isGoal || line.isCard ? .bold : .regular))
-                    .foregroundColor(.white.opacity(line.isQuiet ? 0.6 : 1))
-                    .lineLimit(focused ? 8 : 3)
-                    .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.top, 3)
+                VStack(alignment: .leading, spacing: 3) {
+                    if !info.headline.isEmpty {
+                        head(info)
+                    }
+                    if let playerIn = info.playerIn {
+                        HStack(spacing: 14) {
+                            Label(playerIn, systemImage: "arrow.up").foregroundColor(Color(red: 0.3, green: 0.85, blue: 0.5))
+                            if let playerOut = info.playerOut {
+                                Label(playerOut, systemImage: "arrow.down").foregroundColor(Color(red: 1, green: 0.45, blue: 0.45))
+                            }
+                        }
+                        .font(.system(size: 19, weight: .bold))
+                        .lineLimit(1)
+                    } else if let who = info.who {
+                        Text(who)
+                            .font(.system(size: line.isGoal ? 21 : 19, weight: .bold))
+                            .lineLimit(1)
+                    }
+                    if let detail = info.detail {
+                        Text(detail)
+                            .font(.system(size: info.headline.isEmpty ? 19 : 16, weight: .regular))
+                            .foregroundColor(.white.opacity(info.headline.isEmpty ? 0.85 : 0.6))
+                            .lineLimit(focused ? 8 : (info.headline.isEmpty ? 3 : 1))
+                            .multilineTextAlignment(.leading)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, 2)
             }
             .padding(.vertical, 8)
-            .padding(.horizontal, 12)
-            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(background))
+            .padding(.leading, 14)
+            .padding(.trailing, 12)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(focused ? 0.16 : 0)))
+            // A goal: a bar in the team's colour (no fill: light means focus).
+            .overlay(alignment: .leading) {
+                if line.isGoal {
+                    Capsule()
+                        .fill(color.map { Color(sportsARGB: $0) } ?? LiveTVTheme.accent)
+                        .frame(width: 5)
+                        .padding(.vertical, 8)
+                }
+            }
         }
         .buttonStyle(LiveTVInvisibleButtonStyle())
         .focused($focused)
     }
 
-    private var background: Color {
-        if focused { return Color.white.opacity(0.16) }
-        if line.isGoal { return LiveTVTheme.accent.opacity(0.22) }
-        if line.isCard { return Color.white.opacity(0.06) }
-        return .clear
+    private func head(_ info: SportsTickerInfo) -> some View {
+        HStack(spacing: 8) {
+            Text(info.headline)
+                .font(.system(size: line.isGoal ? 20 : 15, weight: .heavy))
+                .tracking(0.6)
+                .foregroundColor(.white.opacity(line.isGoal || line.isCard ? 1 : (line.isQuiet ? 0.5 : 0.7)))
+                .lineLimit(1)
+            if let score = info.score {
+                Text(score)
+                    .font(.system(size: line.isGoal ? 18 : 15, weight: .heavy))
+                    .monospacedDigit()
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 2)
+                    .background(Capsule().fill(Color.white.opacity(0.18)))
+            }
+            if let team = info.team, info.who != nil || info.playerIn != nil || line.kind == .corner || line.kind == .offside {
+                Text("· " + team)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(.white.opacity(0.45))
+                    .lineLimit(1)
+            }
+        }
     }
 
-    /// The minute in the team's colour; grey for neither team's line.
+    /// The minute in the team's colour; grey for neither team's line;
+    /// nothing before the game (line-ups).
     @ViewBuilder
     private var minute: some View {
-        let text = Text(line.minute.isEmpty ? "–" : line.minute)
+        let text = Text(line.minute)
             .font(.system(size: 16, weight: .heavy))
             .monospacedDigit()
             .lineLimit(1)
             .minimumScaleFactor(0.6)
             .frame(width: 76, height: 30)
-        if let fill = color {
+        if line.minute.isEmpty {
+            Color.clear.frame(width: 76, height: 30)
+        } else if let fill = color {
             text
                 .background(Capsule().fill(Color(sportsARGB: fill)))
                 .overlay(Capsule().strokeBorder(Color.black.opacity(SportsColors.isLight(fill) ? 0.35 : 0), lineWidth: 1))

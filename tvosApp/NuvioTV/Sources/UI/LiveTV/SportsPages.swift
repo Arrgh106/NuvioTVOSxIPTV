@@ -175,9 +175,10 @@ struct SportsTablesView: View {
                 .scrollClipDisabledIfAvailable()
                 .onChange(of: chipFocus) { _, id in if let id { withAnimation { proxy.scrollTo(id, anchor: .center) } } }
                 // On a league: how to move it.
-                .overlay(alignment: .bottomTrailing) {
+                .overlay(alignment: .topTrailing) {
                     SportsMoveTip(shown: chipFocus != nil && movingID == nil)
                         .padding(.trailing, 60)
+                        .offset(y: -10)
                 }
             }
             .focusSection()
@@ -312,7 +313,8 @@ struct SportsTablesView: View {
                 // leaders), with a small picture.
                 ForEach(store.teamLeaders[info.key] ?? [], id: \.category) { leader in
                     HStack(spacing: 14) {
-                        SportsPlayerPhoto(leader: leader, color: colour.map { Color(sportsARGB: $0) } ?? .gray, team: row.name)
+                        SportsPlayerPhoto(leader: leader, color: colour.map { Color(sportsARGB: $0) } ?? .gray,
+                                          fill: colour ?? 0xFF8E8E93, team: row.name)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(leader.category.uppercased())
                                 .font(.system(size: 15, weight: .bold))

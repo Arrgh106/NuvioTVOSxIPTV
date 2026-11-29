@@ -237,9 +237,10 @@ struct SportsView: View {
             .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.95),
                                          .init(color: .clear, location: 1)], startPoint: .leading, endPoint: .trailing))
             // On a sport: how to move it (in the row's own space, nothing moves).
-            .overlay(alignment: .bottomTrailing) {
+            .overlay(alignment: .topTrailing) {
                 SportsMoveTip(shown: chipFocus?.hasPrefix("sport.") == true && movingSport == nil)
                     .padding(.trailing, 90)
+                    .offset(y: -10)
             }
             Spacer(minLength: 12)
             Group {
@@ -1120,6 +1121,29 @@ enum SportsColors {
         return 0.299 * r + 0.587 * g + 0.114 * b > 170
     }
 
+    /// How bright a colour looks (WCAG's relative luminance, 0…1).
+    static func luminance(_ argb: UInt32) -> Double {
+        func channel(_ value: UInt32) -> Double {
+            let c = Double(value & 0xFF) / 255
+            return c <= 0.03928 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * channel(argb >> 16) + 0.7152 * channel(argb >> 8) + 0.0722 * channel(argb)
+    }
+
+    /// WCAG's contrast ratio (1…21).
+    static func contrast(_ a: UInt32, _ b: UInt32) -> Double {
+        let x = luminance(a), y = luminance(b)
+        return (max(x, y) + 0.05) / (min(x, y) + 0.05)
+    }
+
+    /// The colour for letters on `fill`: the club's other colour when it
+    /// stands out enough (3:1: Leipzig's red on white), else black or
+    /// white, whichever reads better.
+    static func ink(on fill: UInt32, prefer alt: UInt32?) -> UInt32 {
+        if let alt, contrast(alt, fill) >= 3 { return alt | 0xFF000000 }
+        return contrast(0xFF000000, fill) >= contrast(0xFFFFFFFF, fill) ? 0xFF111111 : 0xFFFFFFFF
+    }
+
     /// How far apart two colours look (0 the same, ~440 black and white).
     static func distance(_ a: UInt32, _ b: UInt32) -> Double {
         func parts(_ c: UInt32) -> (Double, Double, Double) {
@@ -1443,7 +1467,9 @@ struct SportsChipDivider: View {
     }
 }
 
-/// "Hold OK to move", under a chip you can move while it has focus.
+/// "Hold OK to move", over the end of the chip row while a chip you can
+/// move has focus (above it: nothing there to collide with, and it doesn't
+/// seem to point at another chip).
 struct SportsMoveTip: View {
     let shown: Bool
 
@@ -1453,7 +1479,6 @@ struct SportsMoveTip: View {
             .foregroundColor(.white.opacity(0.6))
             .opacity(shown ? 1 : 0)
             .animation(.easeInOut(duration: 0.2), value: shown)
-            .offset(y: 6)
             .allowsHitTesting(false)
     }
 }

@@ -347,6 +347,10 @@ struct SportsImage<Placeholder: View>: View {
 struct SportsPlayerPhoto: View {
     let leader: SportsTeamLeader
     let color: Color
+    /// The disc's colour (0xAARRGGBB): the number's colour is picked by
+    /// contrast (the club's other colour, else black or white).
+    var fill: UInt32? = nil
+    var altColor: UInt32? = nil
     /// His team's name, to find his photo on Wikidata.
     var team: String? = nil
     var size: CGFloat = 52
@@ -373,7 +377,9 @@ struct SportsPlayerPhoto: View {
         .task(id: query) { photos.want(query) }
         .frame(width: size, height: size)
         .clipShape(Circle())
-        .overlay(Circle().strokeBorder(Color.white.opacity(0.3), lineWidth: 1))
+        // A light disc keeps an edge on a light picture behind.
+        .overlay(Circle().strokeBorder((fill.map { SportsColors.isLight($0) } ?? false ? Color.black : Color.white).opacity(0.3),
+                                       lineWidth: 1))
         .overlay(alignment: .bottomTrailing) {
             if let url = leader.flag.flatMap(URL.init(string:)) {
                 SportsImage(url: url, fill: true) { Color.clear }
@@ -386,10 +392,11 @@ struct SportsPlayerPhoto: View {
     }
 
     private var number: some View {
-        Text(leader.jersey ?? String(leader.name.prefix(1)))
+        let ink = fill.map { Color(sportsARGB: SportsColors.ink(on: $0, prefer: altColor)) } ?? .white
+        return Text(leader.jersey ?? String(leader.name.prefix(1)))
             .font(.system(size: size * 0.4, weight: .heavy))
-            .foregroundColor(.white)
-            .shadow(color: .black.opacity(0.5), radius: 2)
+            .foregroundColor(ink)
+            .shadow(color: .black.opacity(fill == nil ? 0.5 : 0), radius: 2)
     }
 }
 
