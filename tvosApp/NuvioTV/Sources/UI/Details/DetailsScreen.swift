@@ -2944,11 +2944,16 @@ actor YouTubeTrailerResolver {
         // now rarely offers HD with sound in one file, which left trailers and
         // sports highlights at 360p: take H.264 video (decoded in hardware on
         // every Apple TV), 1080p or 720p, with AAC audio from the same client.
+        // Probed as MPV asks (the whole file, "bytes=0-"): YouTube now
+        // refuses that for many new videos' separate tracks (only the first
+        // megabyte, or small pieces, without a PO token), which ended in
+        // "Stream Source Invalid"; those fall back to 360p below.
         if separateAudio,
            let pair = await firstReachableAdaptivePair(
                videos: sortedAdaptiveVideo.filter { $0.isH264 && $0.height >= 720 && $0.height <= 1080 },
                audios: sortedAdaptiveAudio.filter { $0.ext == "m4a" },
-               includeReferer: false
+               includeReferer: false,
+               openEnded: true
            ) {
             let label = "\(pair.video.height)p (H.264 + AAC)"
             let diag = "TRAILER: \(label) [\(pair.video.clientKey)] separate audio | Available: \(availableSummary)"
@@ -3359,7 +3364,8 @@ actor YouTubeTrailerResolver {
     private func firstReachableAdaptivePair(
         videos: [StreamCandidate],
         audios: [StreamCandidate],
-        includeReferer: Bool
+        includeReferer: Bool,
+        openEnded: Bool = false
     ) async -> (video: StreamCandidate, audio: StreamCandidate)? {
         var pairs: [(video: StreamCandidate, audio: StreamCandidate)] = []
         for video in videos.prefix(8) {
@@ -3375,14 +3381,16 @@ actor YouTubeTrailerResolver {
             guard await isReachable(
                 pair.video.url,
                 clientKey: pair.video.clientKey,
-                includeReferer: includeReferer
+                includeReferer: includeReferer,
+                openEnded: openEnded
             ) else {
                 continue
             }
             guard await isReachable(
                 pair.audio.url,
                 clientKey: pair.audio.clientKey,
-                includeReferer: includeReferer
+                includeReferer: includeReferer,
+                openEnded: openEnded
             ) else {
                 continue
             }
@@ -3391,18 +3399,22 @@ actor YouTubeTrailerResolver {
         return nil
     }
 
+    /// `openEnded`: asked as MPV asks for a file ("bytes=0-", only the
+    /// first piece read), not just its first kilobyte.
     private func isReachable(
         _ streamUrl: String,
         clientKey: String,
-        includeReferer: Bool
+        includeReferer: Bool,
+        openEnded: Bool = false
     ) async -> Bool {
         guard canContinueAttempt else { return false }
-        if let cached = probeResults[streamUrl] {
+        let probeKey = openEnded ? "open|" + streamUrl : streamUrl
+        if let cached = probeResults[probeKey] {
             return cached
         }
         guard let url = URL(string: streamUrl),
               let client = Self.clients.first(where: { $0.key == clientKey }) else {
-            probeResults[streamUrl] = false
+            probeResults[probeKey] = false
             return false
         }
 
@@ -3410,7 +3422,7 @@ actor YouTubeTrailerResolver {
         request.httpMethod = "GET"
         guard let timeout = requestTimeout(cap: Self.probeTimeout) else { return false }
         request.timeoutInterval = timeout
-        request.setValue("bytes=0-1023", forHTTPHeaderField: "Range")
+        request.setValue(openEnded ? "bytes=0-" : "bytes=0-1023", forHTTPHeaderField: "Range")
         addStreamHeaders(to: &request, client: client, includeReferer: includeReferer)
         do {
             let (bytes, response) = try await probeSession.bytes(for: request)
@@ -3418,21 +3430,21 @@ actor YouTubeTrailerResolver {
                   http.statusCode == 206,
                   let contentRange = http.value(forHTTPHeaderField: "Content-Range"),
                   contentRange.hasPrefix("bytes 0-") else {
-                probeResults[streamUrl] = false
+                probeResults[probeKey] = false
                 return false
             }
             // Touch only the first bounded response chunk. `bytes(for:)`
             // avoids buffering a server that ignores the requested range.
             var iterator = bytes.makeAsyncIterator()
             guard (try await iterator.next()) != nil, canContinueAttempt else {
-                probeResults[streamUrl] = false
+                probeResults[probeKey] = false
                 return false
             }
             let reachable = true
-            probeResults[streamUrl] = reachable
+            probeResults[probeKey] = reachable
             return reachable
         } catch {
-            probeResults[streamUrl] = false
+            probeResults[probeKey] = false
             return false
         }
     }
