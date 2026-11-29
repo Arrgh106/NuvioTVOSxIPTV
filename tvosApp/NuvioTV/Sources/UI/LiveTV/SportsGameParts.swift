@@ -23,12 +23,7 @@ struct SportsTimeline: View {
         ScrollViewReader { proxy in
             ScrollView(.vertical, showsIndicators: false) {
                 LazyVStack(spacing: 6) {
-                    HStack {
-                        if let left = leftHome ? event.home : event.away { SportsTeamLogo(team: left.team, size: 40) }
-                        Spacer()
-                        if let right = leftHome ? event.away : event.home { SportsTeamLogo(team: right.team, size: 40) }
-                    }
-                    .padding(.horizontal, 24)
+                    // No logos on top: the page's head shows the sides.
                     ForEach(sections, id: \.period) { section in
                         if sections.count > 1 || section.period > 0 {
                             SportsPeriodHeader(title: SportsTimeline.periodTitle(league.sport, section.period),
@@ -527,22 +522,39 @@ struct SportsLineupView: View {
                     < (SportsMoments.footballMinute($1.element.subbedOn ?? ""), $1.offset) }
             .map(\.element)
         let rest = lineup.bench.filter { $0.subbedOn == nil }
+        let anyCame = !came.isEmpty
         let rows = Int(max((height - 90) / 34, 4))
         return VStack(alignment: alignRight ? .trailing : .leading, spacing: 6) {
             Text(L10n.string("livetv_sports_bench", fallback: "Bench").uppercased())
                 .font(.system(size: 14, weight: .heavy)).foregroundColor(.white.opacity(0.5))
+            // Three columns, mirrored on the right: the shirt on the outside,
+            // the minute (kept empty for the unused), the name inside.
             ForEach(Array((came + rest).prefix(rows).enumerated()), id: \.offset) { _, player in
-                HStack(spacing: 8) {
-                    SportsJersey(color: kit.color(for: player), numberColor: kit.numberColor(for: player), number: player.jersey, size: 28)
+                let shirt = SportsJersey(color: kit.color(for: player), numberColor: kit.numberColor(for: player),
+                                         number: player.jersey, size: 28)
+                let minute = HStack(spacing: 3) {
                     if let minute = player.subbedOn {
                         Image(systemName: "arrow.up").font(.system(size: 12, weight: .heavy)).foregroundColor(.green)
                         Text(minute).font(.system(size: 14, weight: .bold)).foregroundColor(.green).monospacedDigit()
+                            .lineLimit(1).minimumScaleFactor(0.7)
                     }
-                    Text(SportsFieldPlayer.lastName(player.shortName))
-                        .font(.system(size: 16, weight: player.subbedOn != nil ? .bold : .regular))
-                        .foregroundColor(.white.opacity(player.subbedOn != nil ? 1 : 0.6))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
+                }
+                .frame(width: 56, alignment: alignRight ? .trailing : .leading)
+                let name = Text(SportsFieldPlayer.lastName(player.shortName))
+                    .font(.system(size: 16, weight: player.subbedOn != nil ? .bold : .regular))
+                    .foregroundColor(.white.opacity(player.subbedOn != nil ? 1 : 0.6))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                HStack(spacing: 8) {
+                    if alignRight {
+                        name
+                        if anyCame { minute }
+                        shirt
+                    } else {
+                        shirt
+                        if anyCame { minute }
+                        name
+                    }
                 }
             }
         }

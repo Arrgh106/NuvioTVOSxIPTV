@@ -39,10 +39,13 @@ final class LiveTVWatch: ObservableObject {
     /// back to, Live TV's own guide shows.
     func goBack() -> Bool {
         guard let back else { return false }
+        // Taken first: stopping leaves full screen, which forgets the way
+        // back (`forgetBack`).
+        let game = backGame
         self.back = nil
-        LiveTVPlayer.shared.stop()
-        if let game = backGame { reopenGame = game }
         backGame = nil
+        LiveTVPlayer.shared.stop()
+        if let game { reopenGame = game }
         back()
         return true
     }

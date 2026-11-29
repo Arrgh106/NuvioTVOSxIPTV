@@ -94,28 +94,23 @@ final class SportsChannelMatcher: ObservableObject {
     func refresh(force: Bool = false) {
         let now = Date()
         let events = Self.events(now: now)
-        let signature = "\(events.count)|\(events.first?.id ?? "")|\(LiveTVGuide.shared.updated?.timeIntervalSince1970 ?? 0)|\(LiveTVStore.shared.listRevision)"
+        let listSignature = "\(LiveTVGuide.shared.updated?.timeIntervalSince1970 ?? 0)|\(LiveTVStore.shared.listRevision)"
+        let signature = "\(events.count)|\(events.first?.id ?? "")|" + listSignature
         guard force || signature != lastSignature || now.timeIntervalSince(lastRun) > 5 * 60, task == nil else { return }
         guard let database = LiveTVGuide.shared.reader(), !events.isEmpty else { return }
         lastRun = now
         lastSignature = signature
 
         let live = LiveTVStore.shared
-        let channels = live.channels(inGroup: LiveTVGroup.allID)
-        var byGuide: [String: [Int]] = [:]
-        var names: [Int: String] = [:]
-        let groupTitles = Dictionary(live.categoryGroups.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
-        var regionCodes: [Int: String] = [:]
-        var groupsByChannel: [Int: String] = [:]
-        for channel in channels {
-            names[channel.streamID] = channel.name
-            let group = channel.categoryID.flatMap { groupTitles[$0] }
-            if let group { groupsByChannel[channel.streamID] = group.lowercased().trimmingCharacters(in: .whitespaces) }
-            if let code = SportsChannelRegions.code(name: channel.originalName, group: group) { regionCodes[channel.streamID] = code }
-            if let key = LiveTVGuide.shared.guideID(for: channel)?.lowercased() { byGuide[key, default: []].append(channel.streamID) }
-        }
-        regions = regionCodes
-        groupNames = groupsByChannel
+        // The channels' facts, ready from before (same list, same guide), or
+        // what's needed to work them out away from the screen: copies only
+        // here, the work for every channel took seconds on the main thread.
+        let ready = preparedSignature == listSignature ? prepared : nil
+        let channels = ready == nil ? live.channels(inGroup: LiveTVGroup.allID) : []
+        let groupTitles = ready == nil
+            ? Dictionary(live.categoryGroups.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+            : [:]
+        let links = ready == nil ? LiveTVGuide.shared.guideLinks() : [:]
         let favorites = Set(live.favoriteIDs)
         let games: [SportsGuideMatch.Game] = events.compactMap { event in
             guard let league = SportsCatalog.league(event.leagueId), let home = event.home?.team, let away = event.away?.team else { return nil }
@@ -131,9 +126,11 @@ final class SportsChannelMatcher: ObservableObject {
         guard !games.isEmpty else { return }
         let from = (games.map(\.start).min() ?? now).addingTimeInterval(-100 * 60)
         let to = (games.map(\.start).max() ?? now).addingTimeInterval(70 * 60)
-        let channelNames = names
         running = true
         task = Task.detached(priority: .utility) { [weak self] in
+            let info = ready ?? Self.prepare(channels, groupTitles: groupTitles, links: links)
+            let byGuide = info.byGuide
+            let channelNames = info.names
             // Games by the hour they start: a programme meets only the games
             // around its own start.
             var byHour: [Int: [SportsGuideMatch.Game]] = [:]
@@ -162,11 +159,48 @@ final class SportsChannelMatcher: ObservableObject {
             var ranked: [String: [SportsGuideMatch.Hit]] = [:]
             for (id, list) in hits { ranked[id] = SportsGuideMatch.ranked(list, names: channelNames, favorites: favorites) }
             await MainActor.run {
-                self?.matches = ranked
-                self?.running = false
-                self?.task = nil
+                guard let self else { return }
+                if ready == nil {
+                    self.prepared = info
+                    self.preparedSignature = listSignature
+                }
+                self.regions = info.regions
+                self.groupNames = info.groups
+                self.matches = ranked
+                self.running = false
+                self.task = nil
             }
         }
+    }
+
+    /// Each channel's guide key (lower case), name, region and group.
+    struct Prepared: Sendable {
+        var byGuide: [String: [Int]] = [:]
+        var names: [Int: String] = [:]
+        var regions: [Int: String] = [:]
+        var groups: [Int: String] = [:]
+    }
+
+    /// The channels' facts, worked out once per channel list and guide.
+    private var prepared: Prepared?
+    private var preparedSignature = ""
+
+    /// Works out every channel's facts (away from the screen). `links`:
+    /// the guide's stream → channel key; else the provider's guide id.
+    nonisolated static func prepare(_ channels: [XtreamLiveChannel], groupTitles: [String: String],
+                                    links: [Int: String]) -> Prepared {
+        var out = Prepared()
+        for channel in channels {
+            out.names[channel.streamID] = channel.name
+            let group = channel.categoryID.flatMap { groupTitles[$0] }
+            if let group { out.groups[channel.streamID] = group.lowercased().trimmingCharacters(in: .whitespaces) }
+            if let code = SportsChannelRegions.code(name: channel.originalName, group: group) { out.regions[channel.streamID] = code }
+            let own = channel.epgChannelID?.trimmingCharacters(in: .whitespaces)
+            if let key = (links[channel.streamID] ?? (own?.isEmpty == false ? own : nil))?.lowercased() {
+                out.byGuide[key, default: []].append(channel.streamID)
+            }
+        }
+        return out
     }
 
     /// The games worth finding: two teams, from eight hours ago to two days
