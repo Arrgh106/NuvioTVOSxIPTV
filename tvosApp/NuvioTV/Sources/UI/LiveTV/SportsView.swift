@@ -130,7 +130,7 @@ struct SportsView: View {
                 SportsMoveOverlay(movingID: moving.rawValue, items: {
                     let sports = Set(allGames.map(\.league.sport))
                     return settings.visibleSports.filter { sports.contains($0) }
-                        .map { SportsMoveItem(id: $0.rawValue, title: $0.icon + " " + $0.label, league: nil) }
+                        .map { SportsMoveItem(id: $0.rawValue, title: $0.label, league: nil, symbol: SportsSymbols.symbol($0)) }
                 }, onMove: { direction in
                     let sports = Set(allGames.map(\.league.sport))
                     let shown = settings.visibleSports.filter { sports.contains($0) }
@@ -147,6 +147,12 @@ struct SportsView: View {
             }
         }
         .fullScreenCover(item: $openGame) { game in SportsGamePage(eventID: game.id) }
+        // Back from watching a game (Menu in full screen): its page again.
+        .onReceive(LiveTVWatch.shared.$reopenGame) { id in
+            guard let id else { return }
+            LiveTVWatch.shared.reopenGame = nil
+            openGame = SportsGameID(id: id)
+        }
         .onAppear {
             settings.reload()
             store.setVisible(true)
@@ -184,7 +190,7 @@ struct SportsView: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 14) {
                     Group {
-                    SportsChip(title: L10n.string("livetv_sports_my_teams", fallback: "My Teams"), systemImage: "star.fill",
+                    SportsChip(title: L10n.string("livetv_sports_my_teams", fallback: "My Teams"), systemImage: SportsSymbols.myTeams,
                                selected: page == .myTeams, focus: $chipFocus, focusID: "page.myTeams") {
                         page = .myTeams
                         store.loadFollowed()
@@ -197,11 +203,12 @@ struct SportsView: View {
                     }
                     SportsChip(title: liveCount > 0 ? L10n.format("livetv_sports_live_count", fallback: "Live (%d)", liveCount)
                                                     : L10n.string("livetv_sports_live", fallback: "Live"),
+                               systemImage: SportsSymbols.live,
                                selected: page == .events && liveOnly, focus: $chipFocus, focusID: "page.live") {
                         page = .events
                         liveOnly.toggle()
                     }
-                    SportsChip(title: "🏆 " + L10n.string("livetv_sports_tables", fallback: "Tables"), selected: page == .tables,
+                    SportsChip(title: L10n.string("livetv_sports_tables", fallback: "Tables"), systemImage: SportsSymbols.tables, selected: page == .tables,
                                focus: $chipFocus, focusID: "page.tables") {
                         page = .tables
                     }
@@ -213,7 +220,7 @@ struct SportsView: View {
                     // Your sports, in your order (Settings → Sports).
                     let shownSports = settings.visibleSports.filter { sports.contains($0) }
                     ForEach(shownSports, id: \.self) { item in
-                        SportsChip(title: item.icon + " " + item.label, selected: page == .events && sport == item,
+                        SportsChip(title: item.label, systemImage: SportsSymbols.symbol(item), selected: page == .events && sport == item,
                                    onLongPress: { movingSport = item },
                                    focus: $chipFocus, focusID: "sport." + item.rawValue) {
                             page = .events
@@ -433,12 +440,7 @@ struct SportsView: View {
 
     /// Both teams' places in their table.
     private func places(_ event: SportsEvent, league: League) -> [String: Int] {
-        guard let table = store.standings[league.id] else { return [:] }
-        var places: [String: Int] = [:]
-        for side in event.sides {
-            if let row = table.find(side.team.id)?.row { places[side.team.id] = row.pos }
-        }
-        return places
+        SportsMatchup.places(event, table: store.standings[league.id])
     }
 
     private func panelSection<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
@@ -784,7 +786,7 @@ struct SportsLeaguesPicker: View {
                 let list = leagues.filter { $0.sport == sport }
                 SportsGroupRow(title: sport.label, subtitle: count(list), isOpen: open.contains(sport),
                                action: { if open.contains(sport) { open.remove(sport) } else { open.insert(sport) } }) {
-                    Text(sport.icon).font(.system(size: 30))
+                    Image(systemName: SportsSymbols.symbol(sport)).font(.system(size: 28, weight: .semibold))
                 }
                 if open.contains(sport) {
                     if sport == .football {
@@ -1015,10 +1017,14 @@ struct SportsBackdrop: View {
     /// teams' colours).
     var photo = false
     @ObservedObject private var venues = SportsVenueStore.shared
+    /// The last photo shown: kept until another is there (never black in
+    /// between).
+    @State private var held: URL?
 
     var body: some View {
         let colors = (scene?.colors ?? []).map { Color(sportsARGB: $0) }
-        let image = photo ? venues.image(scene?.venue) : nil
+        let found = photo ? venues.image(scene?.venue) : nil
+        let image = found ?? (photo ? held : nil)
         ZStack {
             Color.black
             if let image {
@@ -1044,6 +1050,8 @@ struct SportsBackdrop: View {
         .ignoresSafeArea()
         .animation(.easeInOut(duration: 0.4), value: scene)
         .animation(.easeInOut(duration: 0.4), value: image)
+        .onChange(of: found) { _, now in if let now { held = now } }
+        .onAppear { if let found { held = found } }
         // Looked up once focus rests on it a moment.
         .task(id: photo ? scene?.venue : nil) {
             guard photo else { return }
@@ -1136,8 +1144,21 @@ struct SportsMatchup: View {
     var follow = false
     /// The teams' places in their table (by team id).
     var places: [String: Int] = [:]
-    /// The last five results under each team (the Sports page's panel).
+    /// The last five results under each team (the Sports page's panel, a
+    /// game's page).
     var showsForm = false
+    /// Results by team id when the board's game has none (the summary's).
+    var forms: [String: [String]] = [:]
+
+    /// Both teams' places in their table.
+    static func places(_ event: SportsEvent, table: SportsStandings?) -> [String: Int] {
+        guard let table else { return [:] }
+        var places: [String: Int] = [:]
+        for side in event.sides {
+            if let row = table.find(side.team.id)?.row { places[side.team.id] = row.pos }
+        }
+        return places
+    }
 
     var body: some View {
         let sides = event.ordered(league.sport)
@@ -1183,8 +1204,9 @@ struct SportsMatchup: View {
                 Text(line).font(.system(size: 18, weight: .semibold)).foregroundColor(.white.opacity(0.65)).lineLimit(1)
                     .minimumScaleFactor(0.8)
             }
-            if showsForm, !SportsFormDots.split(side.form).isEmpty, !hideScores {
-                SportsFormDots(results: SportsFormDots.split(side.form), size: 22)
+            let results = SportsFormDots.split(side.form).isEmpty ? (forms[side.team.id] ?? []) : SportsFormDots.split(side.form)
+            if showsForm, !results.isEmpty, !hideScores {
+                SportsFormDots(results: results, size: 22 * max(1, logoSize / 110 * 0.9))
             }
         }
         .frame(width: max((width - 200 * logoSize / 110) / 2, 100))
@@ -1231,6 +1253,8 @@ struct SportsMoveItem: Identifiable, Hashable {
     let id: String
     let title: String
     let league: League?
+    /// A sport's symbol before its name.
+    var symbol: String? = nil
 }
 
 /// Moving a chip, a layer of its own over the page: the row of chips, the
@@ -1296,6 +1320,9 @@ struct SportsMoveOverlay: View {
             }
             if let league = item.league {
                 SportsLeagueLogo(league: league, logo: store.leagueLogos[league.id], size: 30)
+            }
+            if let symbol = item.symbol {
+                Image(systemName: symbol).font(.system(size: 20, weight: .semibold))
             }
             Text(item.title).font(.system(size: 22, weight: moving ? .heavy : .semibold)).lineLimit(1)
             if moving {

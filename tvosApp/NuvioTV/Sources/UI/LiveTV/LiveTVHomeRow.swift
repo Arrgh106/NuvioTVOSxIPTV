@@ -9,6 +9,8 @@ struct LiveTVWatchRequest: Equatable {
     var listIDs: [Int] = []
     /// The group Live TV shows (and lands on when going back).
     var groupID: String?
+    /// A Sports game's page to open again when going back.
+    var sportsGameID: String?
 }
 
 @MainActor
@@ -16,12 +18,39 @@ final class LiveTVWatch: ObservableObject {
     static let shared = LiveTVWatch()
 
     @Published var pending: LiveTVWatchRequest?
-    /// Set by the app: closes what's on top and selects the Live TV tab.
-    var openLiveTV: () -> Void = {}
+    /// The game's page the Sports tab opens again (Menu in full screen).
+    @Published var reopenGame: String?
+    /// Set by the app: closes what's on top and selects the Live TV tab;
+    /// it answers how to get back where it was (nil: Live TV itself).
+    var openLiveTV: () -> (() -> Void)? = { nil }
+    /// Where Menu in full screen goes (watching from outside Live TV).
+    private var back: (() -> Void)?
+    private var backGame: String?
 
     func watch(_ request: LiveTVWatchRequest) {
         pending = request
-        openLiveTV()
+        let back = openLiveTV()
+        self.back = back
+        backGame = back == nil ? nil : request.sportsGameID
+    }
+
+    /// Menu in full screen: back to the page it was started from (Home,
+    /// the Calendar, a game's page), playback ends. False: nothing to go
+    /// back to, Live TV's own guide shows.
+    func goBack() -> Bool {
+        guard let back else { return false }
+        self.back = nil
+        LiveTVPlayer.shared.stop()
+        if let game = backGame { reopenGame = game }
+        backGame = nil
+        back()
+        return true
+    }
+
+    /// Full screen left another way (Multiview): no going back later.
+    func forgetBack() {
+        back = nil
+        backGame = nil
     }
 }
 

@@ -43,7 +43,7 @@ final class LiveTVReminders: ObservableObject {
 
     /// Called once by the app. `canPrompt`: not on the sign-in or profile
     /// screens; `canWatch`: not while a film plays (Dismiss only then).
-    func start(canPrompt: @escaping () -> Bool, canWatch: @escaping () -> Bool, openLiveTV: @escaping () -> Void) {
+    func start(canPrompt: @escaping () -> Bool, canWatch: @escaping () -> Bool, openLiveTV: @escaping () -> (() -> Void)?) {
         self.canPrompt = canPrompt
         self.canWatch = canWatch
         LiveTVWatch.shared.openLiveTV = openLiveTV

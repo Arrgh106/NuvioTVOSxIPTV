@@ -241,6 +241,14 @@ enum SportsMoments {
         return countdown ? 20 - value : value
     }
 
+    /// A football minute to sort by: "45'" 45, "45'+2'" 45.02, "90+3" 90.03;
+    /// nothing readable last.
+    static func footballMinute(_ text: String) -> Double {
+        let numbers = text.split(whereSeparator: { !$0.isNumber }).compactMap { Double($0) }
+        guard let base = numbers.first else { return .infinity }
+        return base + (numbers.count > 1 ? numbers[1] / 100 : 0)
+    }
+
     /// The score after each goal ("1–0"); none at all when the count
     /// doesn't end on the final score (an own goal booked the other way).
     static func countGoals(_ moments: inout [SportsMoment], finalHome: String?, finalAway: String?) {

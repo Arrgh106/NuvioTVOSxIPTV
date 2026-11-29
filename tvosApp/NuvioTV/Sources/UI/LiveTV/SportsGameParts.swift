@@ -18,33 +18,50 @@ struct SportsTimeline: View {
     var body: some View {
         let leftHome = league.sport.homeFirst
         let sections = SportsMoments.sections(moments)
-        ScrollView(.vertical, showsIndicators: false) {
-            LazyVStack(spacing: 6) {
-                HStack {
-                    if let left = leftHome ? event.home : event.away { SportsTeamLogo(team: left.team, size: 40) }
-                    Spacer()
-                    if let right = leftHome ? event.away : event.home { SportsTeamLogo(team: right.team, size: 40) }
-                }
-                .padding(.horizontal, 24)
-                ForEach(sections, id: \.period) { section in
-                    if sections.count > 1 || section.period > 0 {
-                        SportsPeriodHeader(title: SportsTimeline.periodTitle(league.sport, section.period),
-                                           score: section.items.last(where: { $0.moment.score != nil })?.moment.score
-                                               .map { leftHome ? $0 : Self.flip($0) })
+        // While it's on, the newest moment in sight (it's at the bottom).
+        let newest = sections.last?.items.last?.index
+        ScrollViewReader { proxy in
+            ScrollView(.vertical, showsIndicators: false) {
+                LazyVStack(spacing: 6) {
+                    HStack {
+                        if let left = leftHome ? event.home : event.away { SportsTeamLogo(team: left.team, size: 40) }
+                        Spacer()
+                        if let right = leftHome ? event.away : event.home { SportsTeamLogo(team: right.team, size: 40) }
                     }
-                    // Each moment's own number in the whole game (a section's
-                    // own count would repeat from one half to the next).
-                    ForEach(section.items, id: \.index) { item in
-                        SportsMomentRow(moment: item.moment, leftHome: leftHome, color: argb(item.moment.home))
+                    .padding(.horizontal, 24)
+                    ForEach(sections, id: \.period) { section in
+                        if sections.count > 1 || section.period > 0 {
+                            SportsPeriodHeader(title: SportsTimeline.periodTitle(league.sport, section.period),
+                                               score: section.items.last(where: { $0.moment.score != nil })?.moment.score
+                                                   .map { leftHome ? $0 : Self.flip($0) })
+                        }
+                        // Each moment's own number in the whole game (a section's
+                        // own count would repeat from one half to the next).
+                        ForEach(section.items, id: \.index) { item in
+                            SportsMomentRow(moment: item.moment, leftHome: leftHome, color: argb(item.moment.home))
+                                .id(item.index)
+                        }
                     }
                 }
+                .padding(.vertical, 18)
+                .padding(.horizontal, 10)
             }
-            .padding(.vertical, 18)
-            .padding(.horizontal, 10)
+            .onAppear { follow(newest, proxy: proxy, animated: false) }
+            .onChange(of: newest) { _, now in follow(now, proxy: proxy, animated: true) }
         }
         .frame(maxHeight: .infinity, alignment: .top)
         .modifier(LiveTVGlass(shape: RoundedRectangle(cornerRadius: 28, style: .continuous)))
         .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
+    }
+
+    /// Live only: after the game it reads from the start.
+    private func follow(_ index: Int?, proxy: ScrollViewProxy, animated: Bool) {
+        guard event.state == .live, let index else { return }
+        if animated {
+            withAnimation(.easeInOut(duration: 0.35)) { proxy.scrollTo(index, anchor: .bottom) }
+        } else {
+            DispatchQueue.main.async { proxy.scrollTo(index, anchor: .bottom) }
+        }
     }
 
     private func argb(_ home: Bool?) -> UInt32 {
@@ -496,18 +513,22 @@ struct SportsLineupView: View {
         return (left, right)
     }
 
+    /// Only the formation ("4-3-3"): the teams are named above the pitch.
     private func title(_ lineup: SportsLineup) -> String {
-        [side(lineup).map { names.short($0.team) } ?? lineup.team, lineup.formation].compactMap { $0 }.joined(separator: " · ")
+        lineup.formation ?? ""
     }
 
-    /// The substitutes, each with his shirt: the ones who came on first
-    /// (minute, green arrow).
+    /// The substitutes, each with his shirt: the ones who came on first, in
+    /// the order they did (minute, green arrow).
     private func bench(_ lineup: SportsLineup, kit: SportsKit, alignRight: Bool) -> some View {
         let came = lineup.bench.filter { $0.subbedOn != nil }
+            .enumerated()
+            .sorted { (SportsMoments.footballMinute($0.element.subbedOn ?? ""), $0.offset)
+                    < (SportsMoments.footballMinute($1.element.subbedOn ?? ""), $1.offset) }
+            .map(\.element)
         let rest = lineup.bench.filter { $0.subbedOn == nil }
         let rows = Int(max((height - 90) / 34, 4))
         return VStack(alignment: alignRight ? .trailing : .leading, spacing: 6) {
-            if let team = side(lineup)?.team { SportsTeamLogo(team: team, size: 36).padding(.bottom, 2) }
             Text(L10n.string("livetv_sports_bench", fallback: "Bench").uppercased())
                 .font(.system(size: 14, weight: .heavy)).foregroundColor(.white.opacity(0.5))
             ForEach(Array((came + rest).prefix(rows).enumerated()), id: \.offset) { _, player in
@@ -587,10 +608,11 @@ private struct SportsField: View {
                         Spacer()
                         Text(rightTitle)
                     }
-                    .font(.system(size: 16, weight: .heavy))
+                    .font(.system(size: 18, weight: .heavy))
                     .foregroundColor(.white.opacity(0.85))
-                    .padding(.horizontal, 18)
-                    .padding(.top, 8)
+                    // Inside the corners, under the touchline.
+                    .padding(.horizontal, 30)
+                    .padding(.top, 22)
                     Spacer()
                 }
             }

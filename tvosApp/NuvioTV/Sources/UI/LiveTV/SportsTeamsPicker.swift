@@ -40,7 +40,7 @@ struct SportsTeamsPicker: View {
                     isOpen: open.contains(sport),
                     action: { toggle(&open, sport) }
                 ) {
-                    Text(sport.icon).font(.system(size: 30))
+                    Image(systemName: SportsSymbols.symbol(sport)).font(.system(size: 28, weight: .semibold))
                 }
                 if open.contains(sport) {
                     if sport == .football {
@@ -254,7 +254,7 @@ private struct SportsSportRow: View {
             settings.toggleSport(sport)
         } label: {
             LiveTVSettingsRows.rowShell(isFocused: focused, accentColor: LiveTVTheme.accent) {
-                Text(sport.icon).font(.system(size: 30)).frame(width: 46, height: 46)
+                Image(systemName: SportsSymbols.symbol(sport)).font(.system(size: 28, weight: .semibold)).frame(width: 46, height: 46)
                 SportsRowTitle(title: sport.label)
                 Spacer(minLength: 24)
                 Image(systemName: on ? "checkmark.circle.fill" : "circle")
@@ -327,7 +327,13 @@ struct SportsImage<Placeholder: View>: View {
             }
         }
         .task(id: url) {
-            guard let url, BackdropImageCache.shared.cachedImage(for: url, maxPixelSize: pixels) == nil else { return }
+            guard let url else { return }
+            // Held here too: the cache may let it go (memory), the view
+            // drawn again then still has it.
+            if let cached = BackdropImageCache.shared.cachedImage(for: url, maxPixelSize: pixels) {
+                if loaded?.url != url { loaded = Loaded(url: url, image: cached) }
+                return
+            }
             if let image = await BackdropImageCache.shared.image(for: url, minimumBytes: 0, maxPixelSize: pixels) {
                 loaded = Loaded(url: url, image: image)
             }

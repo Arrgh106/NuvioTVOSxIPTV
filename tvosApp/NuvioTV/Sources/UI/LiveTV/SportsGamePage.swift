@@ -3,7 +3,7 @@ import SwiftUI
 /// Fork (Live TV step 17c): a game's page, as Android's GamePage: the
 /// teams' colours behind, both teams big with the score, the state and the
 /// countdown before it starts, then tabs (Overview, Stats, Leaders,
-/// Line-ups, Table, Form, Info) from ESPN's summary. Asked again every
+/// Line-ups, Table, Info; the form under the teams) from ESPN's summary. Asked again every
 /// 30 s while the game is on. Before kick-off (or with Hide Scores) only
 /// what tells nothing of the result.
 struct SportsGamePage: View {
@@ -24,10 +24,14 @@ struct SportsGamePage: View {
     @State private var choosingChannel = false
     /// The other regions' channels opened in the choice.
     @State private var showingOthers = false
+    /// The backdrop, kept for the page (see `keepFresh`).
+    @State private var scene: SportsScene?
+    /// Watch's focus (back from watching).
+    @FocusState private var pageFocus: String?
     @Namespace private var focusSpace
 
     enum Tab: String, CaseIterable, Identifiable {
-        case overview, stats, leaders, lineups, table, form, info
+        case overview, stats, leaders, lineups, table, info
         var id: String { rawValue }
 
         var title: String {
@@ -37,7 +41,6 @@ struct SportsGamePage: View {
             case .leaders: return L10n.string("livetv_sports_tab_leaders", fallback: "Top Players")
             case .lineups: return L10n.string("livetv_sports_tab_lineups", fallback: "Line-ups")
             case .table: return L10n.string("livetv_sports_tab_table", fallback: "Table")
-            case .form: return L10n.string("livetv_sports_tab_form", fallback: "Form")
             case .info: return L10n.string("livetv_sports_tab_info", fallback: "Match Info")
             }
         }
@@ -46,7 +49,7 @@ struct SportsGamePage: View {
     private var event: SportsEvent? { store.event(id: eventID) }
 
     /// The tabs with something in them; before kick-off or with Hide
-    /// Scores only Form, Table and Info (as Android's).
+    /// Scores only Table and Info (as Android's).
     private func tabs(_ event: SportsEvent, _ extras: SportsGameExtras?) -> [Tab] {
         guard let extras else { return [] }
         let spoilerFree = event.state == .pre || settings.hides(event)
@@ -58,7 +61,7 @@ struct SportsGamePage: View {
         if !spoilerFree, !extras.performers.isEmpty { list.append(.leaders) }
         if !spoilerFree, !extras.lineups.isEmpty { list.append(.lineups) }
         if !extras.table.isEmpty { list.append(.table) }
-        if !extras.form.isEmpty || !extras.meetings.isEmpty { list.append(.form) }
+        // Form: under the teams in the head; the meetings: in Match Info.
         list.append(.info)
         return list
     }
@@ -74,12 +77,24 @@ struct SportsGamePage: View {
             }
         }
         .onExitCommand { dismiss() }
+        .onAppear {
+            // Back from watching it: the tab it was on, focus on Watch.
+            guard let back = Self.returning, back.eventID == eventID else { return }
+            Self.returning = nil
+            tab = back.tab
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { pageFocus = Self.watchFocus }
+        }
         .task(id: eventID) { await keepFresh() }
     }
+
+    /// The page left to watch the game (opened again on Menu).
+    @MainActor private static var returning: (eventID: String, tab: Tab)?
+    private static let watchFocus = "watch"
 
     /// The summary now, then every 30 s while the game is on (or about to
     /// start).
     private func keepFresh() async {
+        var first = true
         while !Task.isCancelled {
             now = Date()
             if let event {
@@ -90,9 +105,23 @@ struct SportsGamePage: View {
                 // API-Football's part when it's in.
                 if let fresh = self.event, extras == nil, let quick = await store.extras(for: fresh, withAPI: false) { extras = quick }
                 if let fresh = self.event {
-                    gettingMore = SportsAPIFootballStore.shared.hasKey && SportsAPIFootball.leagueIDs[fresh.leagueId] != nil
+                    // The line only the first time: later rounds are quiet
+                    // (no line coming and going, the page doesn't jump).
+                    if first {
+                        gettingMore = SportsAPIFootballStore.shared.hasKey && SportsAPIFootball.leagueIDs[fresh.leagueId] != nil
+                    }
                     if let found = await store.extras(for: fresh) { extras = found }
                     gettingMore = false
+                    // The teams' places in the head (kept an hour), after
+                    // the summary: it doesn't wait for the table.
+                    if first, let league = SportsCatalog.league(fresh.leagueId) { await store.loadStandings(league) }
+                    first = false
+                }
+                // The backdrop set once the first summary is in: a board
+                // that names the venue a little differently later doesn't
+                // look the photo up again (the page flashing every 30 s).
+                if scene == nil, let fresh = self.event {
+                    scene = Self.scene(fresh, extras: extras)
                 }
                 if let event = self.event, let extras, !tabs(event, extras).contains(tab), let first = tabs(event, extras).first {
                     tab = first
@@ -105,12 +134,18 @@ struct SportsGamePage: View {
     /// The stadium (the summary names it too), else the teams' colours:
     /// the Sports page's backdrop.
     private func backdrop(_ event: SportsEvent) -> some View {
+        SportsBackdrop(scene: scene ?? Self.scene(event, extras: extras), photo: true)
+    }
+
+    /// The game's scene: its venue as the board says, else as the summary
+    /// does.
+    private static func scene(_ event: SportsEvent, extras: SportsGameExtras?) -> SportsScene {
         var scene = SportsScene(event: event)
         if scene.venue?.venue == nil, let venue = extras?.venue {
             scene.venue?.venue = venue
             scene.venue?.city = extras?.city
         }
-        return SportsBackdrop(scene: scene, photo: true)
+        return scene
     }
 
     private func page(_ event: SportsEvent, league: League) -> some View {
@@ -126,8 +161,13 @@ struct SportsGamePage: View {
             }
             if event.sides.count == 2 {
                 // A small star on a team you follow (only shown).
+                // As the Sports page's panel: the place, the record, the
+                // last five.
                 SportsMatchup(event: event, league: league, hideScores: settings.hides(event), width: 1100, logoSize: 150,
-                              follow: true)
+                              follow: true, places: SportsMatchup.places(event, table: store.standings[league.id]),
+                              showsForm: true,
+                              forms: Dictionary((extras?.form ?? []).compactMap { row in row.teamId.map { ($0, row.results) } },
+                                                uniquingKeysWith: { first, _ in first }))
                     .frame(maxWidth: .infinity)
             } else {
                 Text(event.title).font(.system(size: 52, weight: .bold)).lineLimit(2)
@@ -141,7 +181,11 @@ struct SportsGamePage: View {
                 Text(SportsView.whenLine(event, hideScores: settings.hides(event)))
                     .font(.system(size: 28, weight: .bold))
                     .foregroundColor(LiveTVTheme.accent)
+                // Its own section the page's whole width: up from any tab
+                // (the leftmost and rightmost too) lands on it.
                 watchButton(event)
+                    .frame(maxWidth: .infinity)
+                    .focusSection()
                 if gettingMore {
                     HStack(spacing: 10) {
                         ProgressView()
@@ -208,7 +252,7 @@ struct SportsGamePage: View {
             let entries = mine.count + others.count
             SportsChip(title: L10n.format("livetv_sports_watch_on_format", fallback: "Watch on %@", first.name)
                        + (entries > 1 ? "  +\(entries - 1)" : ""),
-                       systemImage: "play.fill", selected: false) {
+                       systemImage: "play.fill", selected: false, focus: $pageFocus, focusID: Self.watchFocus) {
                 if entries > 1 || split.mine.count > 1 { choosingChannel = true } else { watch(first.streamID, all: all) }
             }
             .padding(.vertical, 4)
@@ -248,9 +292,11 @@ struct SportsGamePage: View {
 
     private func watch(_ channelID: Int, all: [Int]) {
         choosingChannel = false
+        Self.returning = (eventID, tab)
+        let game = eventID
         dismiss()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
-            LiveTVWatch.shared.watch(LiveTVWatchRequest(channelID: channelID, listIDs: all))
+            LiveTVWatch.shared.watch(LiveTVWatchRequest(channelID: channelID, listIDs: all, sportsGameID: game))
         }
     }
 
@@ -281,7 +327,6 @@ struct SportsGamePage: View {
         case .leaders: leaders(event, extras: extras)
         case .lineups: SportsLineupView(lineups: extras.lineups, event: event, league: league, height: height)
         case .table: table(event, league: league, extras: extras)
-        case .form: form(event, extras: extras)
         case .info: info(event, extras: extras)
         }
     }
@@ -490,58 +535,11 @@ struct SportsGamePage: View {
         .modifier(LiveTVGlass(shape: RoundedRectangle(cornerRadius: 28, style: .continuous)))
     }
 
-    /// The last results (W, D, L as dots) and earlier meetings.
-    private func form(_ event: SportsEvent, extras: SportsGameExtras) -> some View {
-        HStack(alignment: .top, spacing: 80) {
-            if !extras.form.isEmpty {
-                VStack(alignment: .leading, spacing: 14) {
-                    Text(L10n.string("livetv_sports_last_five", fallback: "Last five"))
-                        .font(.system(size: 22, weight: .bold)).foregroundColor(.white.opacity(0.6))
-                    ForEach(Array(extras.form.enumerated()), id: \.offset) { _, row in
-                        HStack(spacing: 18) {
-                            if let team = event.sides.first(where: { $0.team.id == row.teamId })?.team {
-                                SportsTeamLogo(team: team, size: 48).accessibilityLabel(team.name)
-                            } else {
-                                Text(row.team).font(.system(size: 22, weight: .bold)).frame(width: 200, alignment: .leading).lineLimit(1)
-                            }
-                            SportsFormDots(results: row.results, size: 40)
-                        }
-                    }
-                }
-            }
-            if !extras.meetings.isEmpty {
-                VStack(alignment: .leading, spacing: 14) {
-                    Text(L10n.string("livetv_sports_meetings", fallback: "Last meetings"))
-                        .font(.system(size: 22, weight: .bold)).foregroundColor(.white.opacity(0.6))
-                    ForEach(Array(extras.meetings.enumerated()), id: \.offset) { _, meeting in
-                        HStack(spacing: 16) {
-                            if let date = meeting.date {
-                                Text(date.formatted(date: .abbreviated, time: .omitted))
-                                    .font(.system(size: 19)).foregroundColor(.white.opacity(0.6))
-                                    .frame(width: 170, alignment: .leading)
-                            }
-                            if let home = event.sides.first(where: { $0.team.id == meeting.homeId })?.team,
-                               let away = event.sides.first(where: { $0.team.id == meeting.awayId })?.team {
-                                SportsTeamLogo(team: home, size: 40).accessibilityLabel(home.name)
-                                Text("\(meeting.homeScore ?? "")–\(meeting.awayScore ?? "")")
-                                    .font(.system(size: 22, weight: .heavy)).monospacedDigit()
-                                SportsTeamLogo(team: away, size: 40).accessibilityLabel(away.name)
-                            } else {
-                                Text(meeting.text).font(.system(size: 21, weight: .semibold))
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
     /// Everything known about the game, line by line on a glass panel:
     /// kick-off, competition and round, venue, weather, referee, crowd, TV,
-    /// and where both teams stand.
+    /// odds; beside it the last meetings.
     private func info(_ event: SportsEvent, extras: SportsGameExtras) -> some View {
         let league = SportsCatalog.league(event.leagueId)
-        let table = store.standings[event.leagueId]
         var lines: [(icon: String, label: String, value: String)] = []
         let kickoff = DateFormatter()
         kickoff.setLocalizedDateFormatFromTemplate(event.hasTime ? "EEEE d MMMM yyyy jmm" : "EEEE d MMMM yyyy")
@@ -574,13 +572,8 @@ struct SportsGamePage: View {
         if settings.showsBroadcasts, !event.broadcasts.isEmpty {
             lines.append(("tv", L10n.string("livetv_sports_tv", fallback: "TV"), event.broadcasts.joined(separator: ", ")))
         }
-        for side in event.ordered(league?.sport ?? .football) {
-            let parts = [side.record ?? side.team.record, table?.placeText(side.team.id)].compactMap { $0 }
-            if !parts.isEmpty {
-                lines.append(("shield", names.full(side.team), parts.joined(separator: " · ")))
-            }
-        }
-        return VStack(alignment: .leading, spacing: 0) {
+        // The teams' places and records are in the head now.
+        let panel = VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
                 HStack(alignment: .firstTextBaseline, spacing: 18) {
                     Image(systemName: line.icon)
@@ -604,8 +597,42 @@ struct SportsGamePage: View {
         }
         .padding(.horizontal, 28)
         .padding(.vertical, 12)
-        .frame(width: 1100)
+        .frame(width: extras.meetings.isEmpty ? 1100 : 860)
         .modifier(LiveTVGlass(shape: RoundedRectangle(cornerRadius: 28, style: .continuous)))
-        .task(id: event.leagueId) { if let league { await store.loadStandings(league) } }
+        // Beside it the earlier meetings (the Form tab's before; the form
+        // itself is under the teams in the head).
+        return HStack(alignment: .top, spacing: 36) {
+            panel
+            if !extras.meetings.isEmpty { meetings(event, extras: extras) }
+        }
+    }
+
+    /// The last meetings of the two: date, logos, score.
+    private func meetings(_ event: SportsEvent, extras: SportsGameExtras) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text(L10n.string("livetv_sports_meetings", fallback: "Last meetings"))
+                .font(.system(size: 22, weight: .bold)).foregroundColor(.white.opacity(0.6))
+            ForEach(Array(extras.meetings.enumerated()), id: \.offset) { _, meeting in
+                HStack(spacing: 14) {
+                    if let date = meeting.date {
+                        Text(date.formatted(date: .abbreviated, time: .omitted))
+                            .font(.system(size: 18)).foregroundColor(.white.opacity(0.6))
+                            .frame(width: 150, alignment: .leading)
+                    }
+                    if let home = event.sides.first(where: { $0.team.id == meeting.homeId })?.team,
+                       let away = event.sides.first(where: { $0.team.id == meeting.awayId })?.team {
+                        SportsTeamLogo(team: home, size: 40).accessibilityLabel(home.name)
+                        Text("\(meeting.homeScore ?? "")–\(meeting.awayScore ?? "")")
+                            .font(.system(size: 22, weight: .heavy)).monospacedDigit()
+                        SportsTeamLogo(team: away, size: 40).accessibilityLabel(away.name)
+                    } else {
+                        Text(meeting.text).font(.system(size: 19, weight: .semibold)).lineLimit(2)
+                    }
+                }
+            }
+        }
+        .padding(24)
+        .frame(width: 440, alignment: .leading)
+        .modifier(LiveTVGlass(shape: RoundedRectangle(cornerRadius: 28, style: .continuous)))
     }
 }

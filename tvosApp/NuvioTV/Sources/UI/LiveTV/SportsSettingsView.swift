@@ -10,7 +10,6 @@ struct SportsSettingsView: View {
     @State private var showsTeams = false
     @State private var showsSports = false
     @State private var showsGroups = false
-    @State private var showsIcons = false
     @ObservedObject private var apiFootball = SportsAPIFootballStore.shared
     /// What's typed; the saved key itself is never shown.
     @State private var keyText = ""
@@ -87,7 +86,6 @@ struct SportsSettingsView: View {
         .sheet(isPresented: $showsTeams) { SportsTeamsPicker() }
         .sheet(isPresented: $showsSports) { SportsSportsPicker() }
         .sheet(isPresented: $showsGroups) { SportsChannelGroupsPicker() }
-        .sheet(isPresented: $showsIcons) { SportsIconPreview() }
     }
 
     /// Your channels showing a game (17e): which region's first, which
@@ -120,12 +118,6 @@ struct SportsSettingsView: View {
                 value: settings.preferredGroups.isEmpty ? L10n.string("livetv_none", fallback: "None") : "\(settings.preferredGroups.count)",
                 accentColor: accentColor,
                 action: { showsGroups = true }
-            )
-            LiveTVSettingsRows.action(
-                title: L10n.string("livetv_sports_icon_preview", fallback: "Icon Preview"),
-                subtitle: L10n.string("livetv_sports_icon_preview_detail", fallback: "For a while: the symbols the chips could have, to choose from."),
-                value: "", accentColor: accentColor,
-                action: { showsIcons = true }
             )
         }
     }

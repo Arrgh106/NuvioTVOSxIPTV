@@ -53,86 +53,43 @@ struct SportsCheckRow: View {
     }
 }
 
-/// For a while (Settings → Sports → Icon Preview): the symbols the chips
-/// could have, numbered, beside today's emoji (0), as they'd look in the
-/// row; focus one to see it chosen. You pick, it goes in, this goes away.
-struct SportsIconPreview: View {
-    @Environment(\.dismiss) private var dismiss
+/// The chips' symbols (chosen from the preview, round 16): each with
+/// stand-ins for an older tvOS that hasn't it, the first one there is used.
+enum SportsSymbols {
+    static let tables = pick(["list.number", "trophy.fill"])
+    static let myTeams = pick(["star.fill"])
+    static let live = pick(["dot.radiowaves.left.and.right", "antenna.radiowaves.left.and.right"])
 
-    /// What a chip is, and the symbols to choose from.
-    private struct Row {
-        let title: String
-        let emoji: String
-        let symbols: [String]
+    private static let bySport: [Sport: String] = Dictionary(uniqueKeysWithValues: Sport.allCases.map { ($0, pick(candidates($0))) })
 
-        init(_ title: String, _ emoji: String, _ symbols: [String]) {
-            self.title = title
-            self.emoji = emoji
-            self.symbols = symbols
+    static func symbol(_ sport: Sport) -> String { bySport[sport] ?? "sportscourt.fill" }
+
+    private static func candidates(_ sport: Sport) -> [String] {
+        switch sport {
+        case .football: return ["soccerball", "soccerball.inverse", "figure.soccer"]
+        case .americanFootball: return ["american.football.fill", "figure.american.football", "football.fill"]
+        case .basketball: return ["basketball.fill", "figure.basketball", "basketball"]
+        case .baseball: return ["baseball.fill", "figure.baseball", "baseball"]
+        case .hockey: return ["hockey.puck.fill", "figure.hockey", "hockey.puck"]
+        case .racing: return ["flag.pattern.checkered", "flag.checkered", "car.side.fill"]
+        case .tennis: return ["tennisball.fill", "figure.tennis", "tennisball"]
+        case .golf: return ["figure.golf", "flag.fill"]
+        case .fighting: return ["figure.boxing", "figure.martial.arts"]
+        case .wrestling: return ["figure.wrestling", "figure.boxing"]
+        case .rugby, .aussieRules: return ["figure.rugby", "rugbyball.fill", "american.football.fill"]
+        case .cricket: return ["cricket.ball.fill", "figure.cricket", "cricket.ball"]
+        case .volleyball: return ["volleyball.fill", "figure.volleyball", "volleyball"]
+        case .handball, .netball: return ["figure.handball", "handball"]
+        case .gaelic: return ["figure.australian.football", "figure.soccer", "soccerball"]
+        case .darts: return ["target", "scope"]
+        case .snooker: return ["circle.circle.fill", "8.circle.fill"]
+        case .lacrosse: return ["figure.lacrosse", "figure.field.hockey"]
+        case .other: return ["sportscourt.fill", "medal.fill"]
         }
     }
 
-    private static let rows: [Row] = [
-        .init("Tables", "🏆", ["list.number", "trophy.fill", "tablecells", "chart.bar.fill", "medal.fill"]),
-        .init("My Teams", "", ["star.fill", "heart.fill", "person.2.fill", "star.circle.fill"]),
-        .init("Live", "", ["dot.radiowaves.left.and.right", "record.circle", "antenna.radiowaves.left.and.right", "play.circle.fill"]),
-        .init("Football", "⚽", ["soccerball", "soccerball.inverse", "figure.soccer", "soccerball.circle.fill"]),
-        .init("American Football", "🏈", ["american.football.fill", "figure.american.football", "football.fill", "american.football"]),
-        .init("Basketball", "🏀", ["basketball.fill", "figure.basketball", "basketball", "basketball.circle.fill"]),
-        .init("Baseball", "⚾", ["baseball.fill", "figure.baseball", "baseball", "baseball.diamond.bases"]),
-        .init("Hockey", "🏒", ["hockey.puck.fill", "figure.hockey", "hockey.puck", "figure.ice.hockey"]),
-        .init("Racing", "🏁", ["flag.pattern.checkered", "car.side.fill", "flag.checkered", "steeringwheel", "flag.pattern.checkered.2.crossed"]),
-        .init("Tennis", "🎾", ["tennisball.fill", "figure.tennis", "tennis.racket", "tennisball"]),
-        .init("Golf", "⛳", ["figure.golf", "flag.fill", "figure.golf.circle"]),
-        .init("Fighting", "🥊", ["figure.boxing", "figure.martial.arts", "figure.kickboxing", "figure.wrestling"]),
-        .init("Rugby", "🏉", ["figure.rugby", "rugbyball.fill", "american.football.professional.fill"]),
-        .init("Cricket", "🏏", ["cricket.ball.fill", "figure.cricket", "cricket.ball"]),
-        .init("Volleyball", "🏐", ["volleyball.fill", "figure.volleyball", "volleyball"]),
-        .init("Handball", "🤾", ["figure.handball", "handball"]),
-        .init("Darts", "🎯", ["target", "scope", "dot.scope"]),
-        .init("Snooker", "🎱", ["circle.circle.fill", "8.circle.fill", "figure.pool.swim"]),
-        .init("Lacrosse", "🥍", ["figure.lacrosse", "figure.field.hockey"]),
-        .init("More Sports", "🏅", ["sportscourt.fill", "medal.fill", "figure.run", "trophy.fill"]),
-    ]
-
-    var body: some View {
-        LiveTVSheetPage(
-            title: L10n.string("livetv_sports_icon_preview", fallback: "Icon Preview"),
-            subtitle: L10n.string("livetv_sports_icon_preview_sheet",
-                                  fallback: "Tell which number you'd like for each chip (0 is today's). Blank ones aren't on this Apple TV.")
-        ) {
-            ForEach(Self.rows, id: \.title) { row in
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(row.title.uppercased())
-                        .font(.system(size: 17, weight: .bold))
-                        .foregroundColor(.white.opacity(0.5))
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 14) {
-                            if !row.emoji.isEmpty {
-                                numbered(0) { SportsChip(title: row.emoji + " " + row.title, selected: false) {} }
-                            }
-                            ForEach(Array(row.symbols.enumerated()), id: \.offset) { index, symbol in
-                                numbered(index + 1) {
-                                    SportsChip(title: row.title, systemImage: symbol, selected: false) {}
-                                }
-                            }
-                        }
-                        .padding(.vertical, 14)
-                        .padding(.horizontal, 6)
-                    }
-                    .scrollClipDisabledIfAvailable()
-                }
-            }
-        }
-        .onExitCommand { dismiss() }
-    }
-
-    private func numbered<Chip: View>(_ number: Int, @ViewBuilder chip: () -> Chip) -> some View {
-        VStack(spacing: 6) {
-            chip()
-            Text("\(number)")
-                .font(.system(size: 18, weight: .heavy))
-                .foregroundColor(.white.opacity(0.7))
-        }
+    /// The first symbol this Apple TV has; a plain one at the end of all.
+    private static func pick(_ names: [String]) -> String {
+        names.first { UIImage(systemName: $0) != nil } ?? "sportscourt.fill"
     }
 }

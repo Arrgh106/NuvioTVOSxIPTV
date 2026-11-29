@@ -2953,8 +2953,14 @@ struct ContentView: View {
                         },
                         canWatch: { !activeScreen.isPlayer },
                         openLiveTV: {
+                            // Watching from another tab (Home's row, the
+                            // Calendar, Sports): Menu in full screen goes
+                            // back to it.
+                            let from: TVTab? = activeScreen == .main ? selectedTab : nil
                             if activeScreen != .main { activeScreen = .main }
                             selectedTab = .liveTV
+                            guard let from, from != .liveTV else { return nil }
+                            return { selectedTab = from }
                         })
                 }
             if liveTVFullscreen.isActive {

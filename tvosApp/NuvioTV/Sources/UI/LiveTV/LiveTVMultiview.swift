@@ -74,6 +74,8 @@ final class LiveTVMultiview: ObservableObject {
         let list = Array(unique.prefix(LiveTVMultiviewLayout.maxPanes))
         // The single player's connection goes first.
         LiveTVPlayer.shared.stop()
+        // From here it's Live TV's own (Menu ends in its guide).
+        LiveTVWatch.shared.forgetBack()
         // Backup copies are ready by the time a pane needs one.
         LiveTVStore.shared.prepareBackups()
         layout = .fitting(max(2, list.count))

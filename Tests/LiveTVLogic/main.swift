@@ -1387,5 +1387,10 @@ let wikidataName = SportsTeamNaming.clubName(wikidataLabels, ids: ["Q1", "Q2"], 
 check(wikidataName?.full == "FC Internazionale Milano" && wikidataName?.short == "Inter",
       "names: Wikidata's name of a club, never a town's")
 
+// Round 16: the bench in the order the players came on.
+let cameOn = ["83'", "45'", "90'+3'", "65'", "45'+2'"].sorted { SportsMoments.footballMinute($0) < SportsMoments.footballMinute($1) }
+check(cameOn == ["45'", "45'+2'", "65'", "83'", "90'+3'"] && SportsMoments.footballMinute("") == .infinity,
+      "line-ups: substitutions by minute, stoppage time after its minute")
+
 print("\(passed) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)
