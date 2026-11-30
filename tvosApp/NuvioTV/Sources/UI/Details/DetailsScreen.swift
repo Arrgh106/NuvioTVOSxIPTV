@@ -1911,7 +1911,7 @@ struct DetailsScreen: View {
 
     private func openTrailer(for meta: NuvioMeta, resumeFrom: Double? = nil) {
         Task {
-            if let source = await YouTubeTrailerResolver.shared.resolve(for: meta) {
+            if let source = await YouTubeTrailerResolver.shared.resolve(for: meta, separateAudio: true) {
                 await MainActor.run {
                     dispatchPlayback(source.videoUrl, source.requestHeaders, meta, PlaybackMarkers.trailerSubtitle, [], nil, [], nil, nil, nil, nil, nil, resumeFrom, nil, nil, false)
                 }
@@ -2353,9 +2353,12 @@ actor YouTubeTrailerResolver {
         return await resolveImdbTrailer(imdbId: imdbId)
     }
 
-    func resolve(for meta: NuvioMeta) async -> TrailerPlaybackSource? {
+    /// `separateAudio`: the caller plays in Nuvio's player, which can add a
+    /// separate audio track (see `TrailerAudioTracks`), so HD video without
+    /// sound in the same file is fine.
+    func resolve(for meta: NuvioMeta, separateAudio: Bool = false) async -> TrailerPlaybackSource? {
         await TmdbDetailsService.withRequestContext {
-            await self.resolveForCurrentContext(meta, preview: false)
+            await self.resolveForCurrentContext(meta, preview: false, separateAudio: separateAudio)
         }
     }
 
@@ -2445,7 +2448,8 @@ actor YouTubeTrailerResolver {
 
     private func resolveForCurrentContext(
         _ meta: NuvioMeta,
-        preview: Bool
+        preview: Bool,
+        separateAudio: Bool = false
     ) async -> TrailerPlaybackSource? {
         if AniListMetaBuilder.aniListID(from: meta.id) != nil {
             return await resolveAniListTrailer(meta, preview: preview)
@@ -2466,7 +2470,7 @@ actor YouTubeTrailerResolver {
 
         // 3. Fall back to TMDB / YouTube (allows localized trailers for non-English fullscreen playback)
         if let ytId = await preferredTrailerYouTubeIdInCurrentContext(for: meta),
-           let source = await youtubeSource(ytId, meta: meta, preview: preview) {
+           let source = await youtubeSource(ytId, meta: meta, preview: preview, separateAudio: separateAudio) {
             return source
         }
 
@@ -2480,14 +2484,16 @@ actor YouTubeTrailerResolver {
         return isEnglish ? nil : await resolveTrailerio(for: meta)
     }
 
-    private func youtubeSource(_ ytId: String, meta: NuvioMeta, preview: Bool) async -> TrailerPlaybackSource? {
+    private func youtubeSource(_ ytId: String, meta: NuvioMeta, preview: Bool,
+                               separateAudio: Bool = false) async -> TrailerPlaybackSource? {
         if let youtubeSourceProvider {
             return await youtubeSourceProvider(ytId, meta.name, meta.year.map(String.init), preview)
         }
         if preview {
             return await resolvePreview(youtubeVideoId: ytId, title: meta.name, year: meta.year.map(String.init))
         }
-        return await resolve(youtubeVideoId: ytId, title: meta.name, year: meta.year.map(String.init))
+        return await resolve(youtubeVideoId: ytId, title: meta.name, year: meta.year.map(String.init),
+                             separateAudio: separateAudio)
     }
 
     /// An AniList title: its own trailer on YouTube first, in any language, as it is the
@@ -2556,6 +2562,7 @@ actor YouTubeTrailerResolver {
         let hasN: Bool
         let ext: String
         let priority: Int
+        var isH264 = false
     }
 
     private struct HlsCandidate {
@@ -2591,6 +2598,27 @@ actor YouTubeTrailerResolver {
     private static let attemptBudget: TimeInterval = 12
 
     private static let clients: [Client] = [
+        // Fork: YouTube's visionOS client first, as Android's
+        // InAppYouTubeExtractor: it still gets whole HD tracks and a 1080p
+        // HLS stream with sound where the others are cut off after the
+        // first megabyte (no PO token). Needs a visitor id (see below).
+        Client(
+            key: "visionos",
+            id: "101",
+            version: "1.02",
+            userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+            context: [
+                "clientName": "VISIONOS",
+                "clientVersion": "1.02",
+                "deviceMake": "Apple",
+                "deviceModel": "RealityDevice17,1",
+                "osName": "visionOS",
+                "osVersion": "26.5.23O471",
+                "hl": "en",
+                "gl": "US"
+            ],
+            priority: 0
+        ),
         Client(
             key: "ios",
             id: "5",
@@ -2606,7 +2634,7 @@ actor YouTubeTrailerResolver {
                 "hl": "en",
                 "gl": "US"
             ],
-            priority: 0
+            priority: 1
         ),
         Client(
             key: "android",
@@ -2623,7 +2651,7 @@ actor YouTubeTrailerResolver {
                 "hl": "en",
                 "gl": "US"
             ],
-            priority: 1
+            priority: 2
         ),
         Client(
             key: "android_vr",
@@ -2642,11 +2670,14 @@ actor YouTubeTrailerResolver {
                 "hl": "en",
                 "gl": "US"
             ],
-            priority: 2
+            priority: 3
         )
     ]
 
     private var cachedConfig: WatchConfig?
+    /// Fork: the visitor id YouTube gave in an answer (kept for the next
+    /// asks; the watch page isn't asked: it meets a captcha on tvOS).
+    private var learntVisitorData: String?
     private var previewCache: [String: (source: TrailerPlaybackSource, date: Date)] = [:]
     private var probeResults: [String: Bool] = [:]
     private enum AttemptContext {
@@ -2669,7 +2700,8 @@ actor YouTubeTrailerResolver {
         return URLSession(configuration: configuration)
     }()
 
-    func resolve(youtubeVideoId: String, title: String?, year: String?) async -> TrailerPlaybackSource? {
+    func resolve(youtubeVideoId: String, title: String?, year: String?,
+                 separateAudio: Bool = false) async -> TrailerPlaybackSource? {
         guard Self.isYouTubeVideoId(youtubeVideoId) else { return nil }
 
         let youtubeUrl = "https://www.youtube.com/watch?v=\(youtubeVideoId)"
@@ -2686,7 +2718,8 @@ actor YouTubeTrailerResolver {
         if let source = await resolveWithInnertube(
             videoId: youtubeVideoId,
             forceRefreshConfig: false,
-            preferIntegratedStream: true
+            preferIntegratedStream: true,
+            separateAudio: separateAudio
         ) {
             return source
         }
@@ -2698,7 +2731,8 @@ actor YouTubeTrailerResolver {
         if let source = await resolveWithInnertube(
             videoId: youtubeVideoId,
             forceRefreshConfig: true,
-            preferIntegratedStream: true
+            preferIntegratedStream: true,
+            separateAudio: separateAudio
         ) {
             return source
         }
@@ -2752,13 +2786,15 @@ actor YouTubeTrailerResolver {
     private func resolveWithInnertube(
         videoId: String,
         forceRefreshConfig: Bool,
-        preferIntegratedStream: Bool = false
+        preferIntegratedStream: Bool = false,
+        separateAudio: Bool = false
     ) async -> TrailerPlaybackSource? {
         await AttemptContext.$startedAt.withValue(Date()) {
             await resolveInnertubeAttempt(
                 videoId: videoId,
                 forceRefreshConfig: forceRefreshConfig,
-                preferIntegratedStream: preferIntegratedStream
+                preferIntegratedStream: preferIntegratedStream,
+                separateAudio: separateAudio
             )
         }
     }
@@ -2766,7 +2802,8 @@ actor YouTubeTrailerResolver {
     private func resolveInnertubeAttempt(
         videoId: String,
         forceRefreshConfig: Bool,
-        preferIntegratedStream: Bool
+        preferIntegratedStream: Bool,
+        separateAudio: Bool = false
     ) async -> TrailerPlaybackSource? {
         guard !Task.isCancelled else { return nil }
         probeResults.removeAll(keepingCapacity: true)
@@ -2779,14 +2816,26 @@ actor YouTubeTrailerResolver {
 
         for client in Self.clients {
             guard canContinueAttempt else { return nil }
-            guard let playerResponse = try? await fetchPlayerResponse(
+            let visitor = learntVisitorData ?? config.visitorData
+            guard var playerResponse = try? await fetchPlayerResponse(
                 apiKey: config.apiKey,
                 videoId: videoId,
                 client: client,
-                visitorData: config.visitorData
+                visitorData: visitor
             ) else {
                 guard canContinueAttempt else { return nil }
                 continue
+            }
+            guard canContinueAttempt else { return nil }
+            // Fork: without a visitor id the visionOS client answers
+            // LOGIN_REQUIRED, and that answer carries one: asked once more
+            // with it, and it's kept.
+            if stringValue(mapValue(playerResponse, key: "playabilityStatus"), key: "status") == "LOGIN_REQUIRED",
+               let given = stringValue(mapValue(playerResponse, key: "responseContext"), key: "visitorData"),
+               !given.isEmpty, given != visitor,
+               let again = try? await fetchPlayerResponse(apiKey: config.apiKey, videoId: videoId, client: client, visitorData: given) {
+                learntVisitorData = given
+                playerResponse = again
             }
             guard canContinueAttempt else { return nil }
 
@@ -2851,7 +2900,8 @@ actor YouTubeTrailerResolver {
                             score: videoScore(height: height, fps: fps, bitrate: bitrate),
                             hasN: hasNParam(url),
                             ext: mimeType.contains("webm") ? "webm" : "mp4",
-                            priority: client.priority
+                            priority: client.priority,
+                            isH264: mimeType.contains("avc1")
                         )
                     )
                 } else if hasAudio {
@@ -2919,6 +2969,36 @@ actor YouTubeTrailerResolver {
                 audioUrl: nil,
                 requestHeaders: requestHeaders(
                     for: bestProg.clientKey,
+                    includeReferer: false
+                ),
+                qualityLabel: label,
+                diagnostics: diag
+            )
+        }
+
+        // 2b. Fork: Nuvio's player adds a separate audio track (MPV). YouTube
+        // now rarely offers HD with sound in one file, which left trailers and
+        // sports highlights at 360p: take H.264 video (decoded in hardware on
+        // every Apple TV), 1080p or 720p, with AAC audio from the same client.
+        // Probed as MPV asks (the whole file, "bytes=0-"): YouTube now
+        // refuses that for many new videos' separate tracks (only the first
+        // megabyte, or small pieces, without a PO token), which ended in
+        // "Stream Source Invalid"; those fall back to 360p below.
+        if separateAudio,
+           let pair = await firstReachableAdaptivePair(
+               videos: sortedAdaptiveVideo.filter { $0.isH264 && $0.height >= 720 && $0.height <= 1080 },
+               audios: sortedAdaptiveAudio.filter { $0.ext == "m4a" },
+               includeReferer: false,
+               openEnded: true
+           ) {
+            let label = "\(pair.video.height)p (H.264 + AAC)"
+            let diag = "TRAILER: \(label) [\(pair.video.clientKey)] separate audio | Available: \(availableSummary)"
+            TrailerAudioTracks.remember(video: pair.video.url, audio: pair.audio.url)
+            return TrailerPlaybackSource(
+                videoUrl: pair.video.url,
+                audioUrl: pair.audio.url,
+                requestHeaders: requestHeaders(
+                    for: pair.video.clientKey,
                     includeReferer: false
                 ),
                 qualityLabel: label,
@@ -3320,7 +3400,8 @@ actor YouTubeTrailerResolver {
     private func firstReachableAdaptivePair(
         videos: [StreamCandidate],
         audios: [StreamCandidate],
-        includeReferer: Bool
+        includeReferer: Bool,
+        openEnded: Bool = false
     ) async -> (video: StreamCandidate, audio: StreamCandidate)? {
         var pairs: [(video: StreamCandidate, audio: StreamCandidate)] = []
         for video in videos.prefix(8) {
@@ -3336,14 +3417,16 @@ actor YouTubeTrailerResolver {
             guard await isReachable(
                 pair.video.url,
                 clientKey: pair.video.clientKey,
-                includeReferer: includeReferer
+                includeReferer: includeReferer,
+                openEnded: openEnded
             ) else {
                 continue
             }
             guard await isReachable(
                 pair.audio.url,
                 clientKey: pair.audio.clientKey,
-                includeReferer: includeReferer
+                includeReferer: includeReferer,
+                openEnded: openEnded
             ) else {
                 continue
             }
@@ -3352,18 +3435,22 @@ actor YouTubeTrailerResolver {
         return nil
     }
 
+    /// `openEnded`: asked as MPV asks for a file ("bytes=0-", only the
+    /// first piece read), not just its first kilobyte.
     private func isReachable(
         _ streamUrl: String,
         clientKey: String,
-        includeReferer: Bool
+        includeReferer: Bool,
+        openEnded: Bool = false
     ) async -> Bool {
         guard canContinueAttempt else { return false }
-        if let cached = probeResults[streamUrl] {
+        let probeKey = openEnded ? "open|" + streamUrl : streamUrl
+        if let cached = probeResults[probeKey] {
             return cached
         }
         guard let url = URL(string: streamUrl),
               let client = Self.clients.first(where: { $0.key == clientKey }) else {
-            probeResults[streamUrl] = false
+            probeResults[probeKey] = false
             return false
         }
 
@@ -3371,7 +3458,7 @@ actor YouTubeTrailerResolver {
         request.httpMethod = "GET"
         guard let timeout = requestTimeout(cap: Self.probeTimeout) else { return false }
         request.timeoutInterval = timeout
-        request.setValue("bytes=0-1023", forHTTPHeaderField: "Range")
+        request.setValue(openEnded ? "bytes=0-" : "bytes=0-1023", forHTTPHeaderField: "Range")
         addStreamHeaders(to: &request, client: client, includeReferer: includeReferer)
         do {
             let (bytes, response) = try await probeSession.bytes(for: request)
@@ -3379,21 +3466,21 @@ actor YouTubeTrailerResolver {
                   http.statusCode == 206,
                   let contentRange = http.value(forHTTPHeaderField: "Content-Range"),
                   contentRange.hasPrefix("bytes 0-") else {
-                probeResults[streamUrl] = false
+                probeResults[probeKey] = false
                 return false
             }
             // Touch only the first bounded response chunk. `bytes(for:)`
             // avoids buffering a server that ignores the requested range.
             var iterator = bytes.makeAsyncIterator()
             guard (try await iterator.next()) != nil, canContinueAttempt else {
-                probeResults[streamUrl] = false
+                probeResults[probeKey] = false
                 return false
             }
             let reachable = true
-            probeResults[streamUrl] = reachable
+            probeResults[probeKey] = reachable
             return reachable
         } catch {
-            probeResults[streamUrl] = false
+            probeResults[probeKey] = false
             return false
         }
     }

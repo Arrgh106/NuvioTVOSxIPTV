@@ -95,6 +95,19 @@ struct LiveTVPlayerBar: View {
                 .font(.system(size: LiveTVTheme.Font.small))
                 .foregroundColor(LiveTVTheme.secondaryText)
                 .lineLimit(1)
+            // The game on this channel (17e): its score and minute, unless
+            // scores are hidden.
+            if player.replay == nil, let game = SportsChannelMatcher.shared.game(onChannel: channel.streamID),
+               !SportsSettings.shared.hides(game), game.hasScore, let home = game.home, let away = game.away {
+                Text("\(home.team.abbr.isEmpty ? SportsTeamNames.shared.short(home.team) : home.team.abbr) \(home.score ?? "")–\(away.score ?? "") \(away.team.abbr.isEmpty ? SportsTeamNames.shared.short(away.team) : away.team.abbr)"
+                     + (game.status.map { " · " + SportsView.readable($0) } ?? ""))
+                    .font(.system(size: LiveTVTheme.Font.badge, weight: .bold))
+                    .monospacedDigit()
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 10).padding(.vertical, 3)
+                    .background(Capsule().fill(Color.red.opacity(game.state == .live ? 0.85 : 0.4)))
+                    .lineLimit(1)
+            }
             if let replay = player.replay {
                 // What's replayed and when it was on.
                 tag("↺ " + L10n.string("livetv_info_catchup", fallback: "CATCH-UP"), fill: LiveTVTheme.markColor)

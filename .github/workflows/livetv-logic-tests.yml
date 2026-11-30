@@ -28,6 +28,25 @@ on:
       - 'tvosApp/NuvioTV/Sources/Core/LiveTV/LiveTVMultiviewLayout.swift'
       - 'tvosApp/NuvioTV/Sources/Core/LiveTV/LiveTVBackupNames.swift'
       - 'tvosApp/NuvioTV/Sources/Core/LiveTV/LiveTVCalendarLogic.swift'
+      - 'tvosApp/NuvioTV/Sources/Core/LiveTV/SportsModels.swift'
+      - 'tvosApp/NuvioTV/Sources/Core/LiveTV/SportsCatalog.swift'
+      - 'tvosApp/NuvioTV/Sources/Core/LiveTV/SportsLeagues.swift'
+      - 'tvosApp/NuvioTV/Sources/Core/LiveTV/SportsESPN.swift'
+      - 'tvosApp/NuvioTV/Sources/Core/LiveTV/SportsSummary.swift'
+      - 'tvosApp/NuvioTV/Sources/Core/LiveTV/SportsOpenLiga.swift'
+      - 'tvosApp/NuvioTV/Sources/Core/LiveTV/SportsStandings.swift'
+      - 'tvosApp/NuvioTV/Sources/Core/LiveTV/SportsTeams.swift'
+      - 'tvosApp/NuvioTV/Sources/Core/LiveTV/SportsVenues.swift'
+      - 'tvosApp/NuvioTV/Sources/Core/LiveTV/SportsMoments.swift'
+      - 'tvosApp/NuvioTV/Sources/Core/LiveTV/SportsAPIFootball.swift'
+      - 'tvosApp/NuvioTV/Sources/Core/LiveTV/SportsGuideMatch.swift'
+      - 'tvosApp/NuvioTV/Sources/Core/LiveTV/SportsChannelRegions.swift'
+      - 'tvosApp/NuvioTV/Sources/Core/LiveTV/SportsTeamNaming.swift'
+      - 'tvosApp/NuvioTV/Sources/Core/LiveTV/SportsHighlights.swift'
+      - 'tvosApp/NuvioTV/Sources/Core/LiveTV/SportsTicker.swift'
+      - 'tvosApp/NuvioTV/Sources/Core/LiveTV/SportsLiveTable.swift'
+      - 'tvosApp/NuvioTV/Sources/Core/LiveTV/SportsFaceFrame.swift'
+      - 'tvosApp/NuvioTV/Sources/Core/LiveTV/SportsRacing.swift'
       - 'Tests/LiveTVLogic/**'
       - '.github/workflows/livetv-logic-tests.yml'
   pull_request:
@@ -52,6 +71,25 @@ on:
       - 'tvosApp/NuvioTV/Sources/Core/LiveTV/LiveTVMultiviewLayout.swift'
       - 'tvosApp/NuvioTV/Sources/Core/LiveTV/LiveTVBackupNames.swift'
       - 'tvosApp/NuvioTV/Sources/Core/LiveTV/LiveTVCalendarLogic.swift'
+      - 'tvosApp/NuvioTV/Sources/Core/LiveTV/SportsModels.swift'
+      - 'tvosApp/NuvioTV/Sources/Core/LiveTV/SportsCatalog.swift'
+      - 'tvosApp/NuvioTV/Sources/Core/LiveTV/SportsLeagues.swift'
+      - 'tvosApp/NuvioTV/Sources/Core/LiveTV/SportsESPN.swift'
+      - 'tvosApp/NuvioTV/Sources/Core/LiveTV/SportsSummary.swift'
+      - 'tvosApp/NuvioTV/Sources/Core/LiveTV/SportsOpenLiga.swift'
+      - 'tvosApp/NuvioTV/Sources/Core/LiveTV/SportsStandings.swift'
+      - 'tvosApp/NuvioTV/Sources/Core/LiveTV/SportsTeams.swift'
+      - 'tvosApp/NuvioTV/Sources/Core/LiveTV/SportsVenues.swift'
+      - 'tvosApp/NuvioTV/Sources/Core/LiveTV/SportsMoments.swift'
+      - 'tvosApp/NuvioTV/Sources/Core/LiveTV/SportsAPIFootball.swift'
+      - 'tvosApp/NuvioTV/Sources/Core/LiveTV/SportsGuideMatch.swift'
+      - 'tvosApp/NuvioTV/Sources/Core/LiveTV/SportsChannelRegions.swift'
+      - 'tvosApp/NuvioTV/Sources/Core/LiveTV/SportsTeamNaming.swift'
+      - 'tvosApp/NuvioTV/Sources/Core/LiveTV/SportsHighlights.swift'
+      - 'tvosApp/NuvioTV/Sources/Core/LiveTV/SportsTicker.swift'
+      - 'tvosApp/NuvioTV/Sources/Core/LiveTV/SportsLiveTable.swift'
+      - 'tvosApp/NuvioTV/Sources/Core/LiveTV/SportsFaceFrame.swift'
+      - 'tvosApp/NuvioTV/Sources/Core/LiveTV/SportsRacing.swift'
       - 'Tests/LiveTVLogic/**'
 
 concurrency:
@@ -91,6 +129,24 @@ jobs:
             tvosApp/NuvioTV/Sources/Core/LiveTV/LiveTVMultiviewLayout.swift \
             tvosApp/NuvioTV/Sources/Core/LiveTV/LiveTVBackupNames.swift \
             tvosApp/NuvioTV/Sources/Core/LiveTV/LiveTVCalendarLogic.swift \
+            tvosApp/NuvioTV/Sources/Core/LiveTV/SportsModels.swift \
+            tvosApp/NuvioTV/Sources/Core/LiveTV/SportsCatalog.swift \
+            tvosApp/NuvioTV/Sources/Core/LiveTV/SportsLeagues.swift \
+            tvosApp/NuvioTV/Sources/Core/LiveTV/SportsESPN.swift \
+            tvosApp/NuvioTV/Sources/Core/LiveTV/SportsSummary.swift \
+            tvosApp/NuvioTV/Sources/Core/LiveTV/SportsOpenLiga.swift \
+            tvosApp/NuvioTV/Sources/Core/LiveTV/SportsStandings.swift \
+            tvosApp/NuvioTV/Sources/Core/LiveTV/SportsTeams.swift \
+            tvosApp/NuvioTV/Sources/Core/LiveTV/SportsVenues.swift \
+            tvosApp/NuvioTV/Sources/Core/LiveTV/SportsMoments.swift \
+            tvosApp/NuvioTV/Sources/Core/LiveTV/SportsAPIFootball.swift \
+            tvosApp/NuvioTV/Sources/Core/LiveTV/SportsGuideMatch.swift \
+            tvosApp/NuvioTV/Sources/Core/LiveTV/SportsChannelRegions.swift \
+            tvosApp/NuvioTV/Sources/Core/LiveTV/SportsTeamNaming.swift \
+            tvosApp/NuvioTV/Sources/Core/LiveTV/SportsHighlights.swift \
+            tvosApp/NuvioTV/Sources/Core/LiveTV/SportsTicker.swift \
+            tvosApp/NuvioTV/Sources/Core/LiveTV/SportsLiveTable.swift \
+            tvosApp/NuvioTV/Sources/Core/LiveTV/SportsFaceFrame.swift             tvosApp/NuvioTV/Sources/Core/LiveTV/SportsRacing.swift \
             Tests/LiveTVLogic/main.swift \
             -o livetv-tests
           ./livetv-tests

@@ -1290,12 +1290,13 @@ class PlayerViewModel: ObservableObject {
 
             trailerResolveTask?.cancel()
             trailerResolveTask = Task { [weak self] in
-                var resolvedUrl = await resolver.resolve(for: meta)
+                var resolvedUrl = await resolver.resolve(for: meta, separateAudio: true)
                 if resolvedUrl == nil {
                     resolvedUrl = await resolver.resolve(
                         youtubeVideoId: youtubeId,
                         title: title,
-                        year: year
+                        year: year,
+                        separateAudio: true
                     )
                 }
 
@@ -1418,9 +1419,13 @@ class PlayerViewModel: ObservableObject {
             || NuvioMeta.isAnimeStream(filename: filename, streamName: streamName, streamDescription: streamDescription)
         let resolvedArtwork = artworkURL ?? resolveArtworkURL(for: activeMeta, episode: currentEpisodeVideo, isTrailer: isTrailerPlaybackSession)
         let nowPlaying = resolveNowPlayingLabels(for: activeMeta, episode: currentEpisodeVideo, isTrailer: isTrailerPlaybackSession)
+        // Fork: an HD trailer or sports highlight comes as separate video
+        // and audio (see `TrailerAudioTracks`); MPV plays both.
         let request = PlaybackLoadRequest(
             videoURL: url,
-            audioURL: nil,
+            audioURL: isTrailerPlaybackSession
+                ? TrailerAudioTracks.audio(for: url.absoluteString).flatMap(URL.init(string:))
+                : nil,
             resumePositionSeconds: pendingResumeSeconds,
             httpHeaders: httpHeaders,
             externalSubtitles: pendingExternalSubtitles,

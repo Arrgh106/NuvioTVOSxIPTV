@@ -285,6 +285,8 @@ public enum PlaybackOrigin {
     case details
     case cloudLibrary
     case liveTV
+    /// Fork: a game's highlights from Sports (back to its page).
+    case sports
 }
 
 private enum DetailsReturnDestination {
@@ -293,11 +295,12 @@ private enum DetailsReturnDestination {
 }
 
 enum TVTab: Hashable, Identifiable, CaseIterable {
-    case profile, home, liveTV, onDemand, jellyfin, party, search, library, calendar, settings, surprise
+    case profile, home, liveTV, sports, onDemand, jellyfin, party, search, library, calendar, settings, surprise
     case collection(CollectionHomeID)
 
     static var allCases: [Self] {
         var tabs: [Self] = [.profile, .home, .liveTV]
+        if isSportsEnabled { tabs.append(.sports) }
         if isOnDemandEnabled { tabs.append(.onDemand) }
         if isJellyfinEnabled { tabs.append(.jellyfin) }
         if isWatchPartyEnabled { tabs.append(.party) }
@@ -306,6 +309,12 @@ enum TVTab: Hashable, Identifiable, CaseIterable {
         if ProfileSettings.current.bool(forKey: SettingsKey.showSurpriseMeTab) { tabs.append(.surprise) }
         tabs.append(.settings)
         return tabs
+    }
+
+    /// Fork (Live TV step 17): Settings → Appearance → Sidebar → Sports
+    /// (on unless turned off, as Android's).
+    static var isSportsEnabled: Bool {
+        ProfileSettings.current.object(forKey: SettingsKey.showSportsTab) as? Bool ?? true
     }
 
     /// Settings → Appearance → Sidebar → Calendar (on unless turned off).
@@ -337,6 +346,7 @@ enum TVTab: Hashable, Identifiable, CaseIterable {
         case .profile: return "Profile"
         case .home: return "Home"
         case .liveTV: return "Live TV"
+        case .sports: return "Sports"
         case .onDemand: return "VOD"
         case .jellyfin: return "Jellyfin"
         case .search: return "Search"
@@ -353,6 +363,7 @@ enum TVTab: Hashable, Identifiable, CaseIterable {
         case .profile: return L10n.string("settings_profiles", fallback: "Profile")
         case .home: return L10n.string("nav_home", fallback: "Home")
         case .liveTV: return L10n.string("nav_live_tv", fallback: "Live TV")
+        case .sports: return L10n.string("nav_sports", fallback: "Sports")
         case .onDemand: return L10n.string("livetv_ondemand_title", fallback: "VOD")
         case .jellyfin: return "Jellyfin"
         case .search: return L10n.string("nav_search", fallback: "Search")
@@ -369,6 +380,7 @@ enum TVTab: Hashable, Identifiable, CaseIterable {
         case .profile: return "person.crop.circle"
         case .home: return "house"
         case .liveTV: return "tv"
+        case .sports: return "sportscourt"
         case .onDemand: return "film.stack"
         case .jellyfin: return "server.rack"
         case .search: return "magnifyingglass"
@@ -570,7 +582,7 @@ struct DetailsNavigationContextTransition {
     ) -> LibraryWatchedContext? {
         switch origin {
         case .details: return currentLibraryWatchedContext
-        case .main, .cloudLibrary, .liveTV: return nil
+        case .main, .cloudLibrary, .liveTV, .sports: return nil
         }
     }
 }
@@ -2942,9 +2954,24 @@ struct ContentView: View {
                             }
                         },
                         canWatch: { !activeScreen.isPlayer },
+                        playVideo: { url, meta, headers in
+                            // Fork: a game's highlights (Sports, 17g) in
+                            // Nuvio's player, as a trailer (no progress).
+                            playbackEpisodes = []
+                            playbackCurrentEpisode = nil
+                            presentPlayback(url: url, meta: meta, subtitle: PlaybackMarkers.trailerSubtitle,
+                                            externalSubtitles: [], resumeFrom: nil, httpHeaders: headers,
+                                            origin: .sports, filename: meta.name)
+                        },
                         openLiveTV: {
+                            // Watching from another tab (Home's row, the
+                            // Calendar, Sports): Menu in full screen goes
+                            // back to it.
+                            let from: TVTab? = activeScreen == .main ? selectedTab : nil
                             if activeScreen != .main { activeScreen = .main }
                             selectedTab = .liveTV
+                            guard let from, from != .liveTV else { return nil }
+                            return { selectedTab = from }
                         })
                 }
             if liveTVFullscreen.isActive {
@@ -4282,7 +4309,7 @@ struct ContentView: View {
                     dismissalTarget = .details(id: meta.id, type: meta.type)
                 case .cloudLibrary:
                     dismissalTarget = .cloudLibrary
-                case .liveTV:
+                case .liveTV, .sports:
                     dismissalTarget = .main
                 case .main:
                     dismissalTarget = (isTrailer || isActionPlaybackSession || meta.isSeries)
@@ -4324,6 +4351,12 @@ struct ContentView: View {
                 detailsLibraryWatchedContext = nil
                 selectedTab = ProfileSettings.current.bool(forKey: SettingsKey.nativeIPTVEnabled) ? .liveTV : .home
                 activeScreen = .main
+            case .sports:
+                // Fork: back to Sports, the game's page open again.
+                detailsLibraryWatchedContext = nil
+                selectedTab = .sports
+                activeScreen = .main
+                LiveTVWatch.shared.reopenAfterPlayer()
             case .main:
                 detailsLibraryWatchedContext = nil
                 activeScreen = (isTrailer || isActionPlaybackSession || meta.isSeries)
@@ -4580,8 +4613,13 @@ final class BackdropImageCache: @unchecked Sendable {
     }
 
     /// The decoded image when it is already in memory. Never downloads.
-    func cachedImage(for url: URL) -> UIImage? {
-        cache.object(forKey: url.absoluteString as NSString)
+    /// `maxPixelSize`: a small copy (logos), kept apart from the full one.
+    func cachedImage(for url: URL, maxPixelSize: CGFloat? = nil) -> UIImage? {
+        cache.object(forKey: Self.key(url, maxPixelSize) as NSString)
+    }
+
+    private static func key(_ url: URL, _ maxPixelSize: CGFloat?) -> String {
+        maxPixelSize.map { url.absoluteString + "#\(Int(ceil($0)))px" } ?? url.absoluteString
     }
 
     /// `minimumBytes` rejects error pages posing as artwork; small rating
@@ -4589,11 +4627,12 @@ final class BackdropImageCache: @unchecked Sendable {
     func image(
         for url: URL,
         priority: TaskPriority = .userInitiated,
-        minimumBytes: Int = 512
+        minimumBytes: Int = 512,
+        maxPixelSize: CGFloat? = nil
     ) async -> UIImage? {
-        let key = url.absoluteString
+        let key = Self.key(url, maxPixelSize)
         if let cached = cache.object(forKey: key as NSString) { return cached }
-        let pixelSize = Self.maxPixelSize
+        let pixelSize = min(maxPixelSize ?? Self.maxPixelSize, Self.maxPixelSize)
         let task: Task<UIImage?, Never> = lock.withLock {
             if let pending = inFlight[key] { return pending }
             let task = Task.detached(priority: priority) { [weak self] () -> UIImage? in
@@ -4798,6 +4837,8 @@ private struct TVMainTabView: View {
     /// Fork (Live TV step 12b): the VOD and Jellyfin pages.
     @AppStorage(SettingsKey.showOnDemandTab) private var showOnDemandTab = true
     @AppStorage(SettingsKey.showJellyfinTab) private var showJellyfinTab = true
+    /// Fork (Live TV step 17): the Sports page.
+    @AppStorage(SettingsKey.showSportsTab) private var showSportsTab = true
     @ObservedObject private var jellyfinServers = JellyfinServerStore.shared
     private var showsOnDemandTab: Bool { showOnDemandTab && OnDemandSources.hasAny }
     private var showsJellyfinTab: Bool { showJellyfinTab && !jellyfinServers.servers.isEmpty }
@@ -4840,6 +4881,9 @@ private struct TVMainTabView: View {
         }
         .onChange(of: showOnDemandTab) { _, isShown in
             if !isShown, selectedTab == .onDemand { selectedTab = .home }
+        }
+        .onChange(of: showSportsTab) { _, isShown in
+            if !isShown, selectedTab == .sports { selectedTab = .home }
         }
         .onChange(of: showJellyfinTab) { _, isShown in
             if !isShown, selectedTab == .jellyfin { selectedTab = .home }
@@ -5014,6 +5058,11 @@ private struct TVMainTabView: View {
             .id(activeProfile?.id ?? "none")
     }
 
+    private var sportsTabContent: some View {
+        SportsView()
+            .id(activeProfile?.id ?? "none")
+    }
+
     private var jellyfinTabContent: some View {
         JellyfinPageView(
             onOpen: { id, type in onNavigateToDetails(id, type) },
@@ -5127,6 +5176,11 @@ private struct TVMainTabView: View {
             liveTVTabContent
                 .tabItem { Label(TVTab.liveTV.title, systemImage: TVTab.liveTV.symbol) }
                 .tag(TVTab.liveTV)
+            if showSportsTab {
+                sportsTabContent
+                    .tabItem { Label(TVTab.sports.title, systemImage: TVTab.sports.symbol) }
+                    .tag(TVTab.sports)
+            }
             if showsOnDemandTab {
                 onDemandTabContent
                     .tabItem { Label(TVTab.onDemand.title, systemImage: TVTab.onDemand.symbol) }
@@ -5233,6 +5287,11 @@ private struct TVMainTabView: View {
             }
             // One group: a tab builder takes at most 10 entries.
             Group {
+                if showSportsTab {
+                    Tab(TVTab.sports.title, systemImage: TVTab.sports.symbol, value: TVTab.sports) {
+                        sportsTabContent
+                    }
+                }
                 if showsOnDemandTab {
                     Tab(TVTab.onDemand.title, systemImage: TVTab.onDemand.symbol, value: TVTab.onDemand) {
                         onDemandTabContent

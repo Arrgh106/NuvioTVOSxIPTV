@@ -941,5 +941,683 @@ let guideHits = LiveTVCalendarGuideMatch.match(
     })
 check(guideHits["ep"]?.channelID == 2 && guideHits["ep"]?.others == 1, "guide: the network's channel first, not a rerun hours later")
 
+// MARK: Sports (step 17a): ESPN's scoreboard
+
+let espnJSON = """
+{"leagues":[{"logos":[{"href":"https://a.espncdn.com/l.png","rel":["full","default"]},{"href":"https://a.espncdn.com/d.png","rel":["full","dark"]}]}],
+ "events":[{"id":"401","date":"2026-11-27T19:30Z","name":"Bayern at Dortmund",
+  "competitions":[{"status":{"period":2,"clock":4020,"displayClock":"67'","type":{"state":"in","name":"STATUS_SECOND_HALF","shortDetail":"67'"}},
+   "venue":{"fullName":"Signal Iduna Park"},
+   "broadcasts":[{"market":"home","names":["Sky"]},{"market":"national","names":["DAZN","ESPN App"]}],
+   "competitors":[
+    {"homeAway":"home","score":"2","winner":false,"team":{"id":"124","displayName":"Borussia Dortmund","shortDisplayName":"Dortmund","abbreviation":"BVB","color":"fde100","logo":"https://a.espncdn.com/bvb.png"},
+     "linescores":[{"value":1},{"value":1}]},
+    {"homeAway":"away","score":"1","team":{"id":"132","displayName":"Bayern Munich","shortDisplayName":"Bayern","abbreviation":"FCB","color":"#dc052d"}}]}]},
+  {"id":"402","date":"2026-11-28T14:30Z","competitions":[{"status":{"type":{"state":"pre","name":"STATUS_SCHEDULED"}},
+   "competitors":[{"homeAway":"home","score":"0","team":{"id":"1","displayName":"A"}},{"homeAway":"away","score":"0","team":{"id":"2","displayName":"B"}}]}]},
+  {"id":"403","date":"2026-11-28T14:30Z","competitions":[{"status":{"type":{"state":"post","name":"STATUS_POSTPONED","description":"Postponed"}},
+   "competitors":[{"homeAway":"home","team":{"id":"1","displayName":"A"}},{"homeAway":"away","team":{"id":"2","displayName":"B"}}]}]}]}
+"""
+let bundesliga = SportsCatalog.league("soccer/ger.1")!
+let games = SportsESPN.parseScoreboard(bundesliga, data: Data(espnJSON.utf8))
+check(games.count == 3, "sports: three games")
+check(games.first?.state == .live && games.first?.status == "67'", "sports: live with its minute")
+check(games.first?.title == "Dortmund v Bayern", "sports: football says home v away")
+check(games.first?.broadcasts == ["DAZN", "ESPN App", "Sky"], "sports: national first (apps after its channels), then the home team's")
+check(games.first?.home?.team.color == 0xFFFDE100 && games.first?.away?.team.color == 0xFFDC052D, "sports: team colours")
+check(games.first?.home?.periods == ["1", "1"] && games.first?.hasScore == true, "sports: score and halves")
+check(abs((games.first?.progress ?? 0) - 67.0 / 90) < 0.01, "sports: time bar from the minute")
+check(games[1].state == .pre && games[1].home?.score == nil, "sports: no score before kick-off")
+check(games.first?.venue == "Signal Iduna Park", "sports: venue")
+check(games[2].state == .off && games[2].status == "Postponed", "sports: postponed")
+check(SportsESPN.leagueLogo(Data(espnJSON.utf8)) == "https://a.espncdn.com/d.png", "sports: league logo for dark")
+check(SportsESPN.clockLast("4:12 - 3rd") == "3rd · 4:12", "sports: clock last")
+check(SportsESPN.espnDay(Date(timeIntervalSince1970: 1_795_824_000)) == "20261127", "sports: ESPN day in New York")
+check(SportsCatalog.inRegion(SportsCatalog.league("soccer/ger.2")!, region: "OTHER", country: "DE"), "sports: your country's leagues")
+check(!SportsCatalog.inRegion(SportsCatalog.league("soccer/ger.2")!, region: "OTHER", country: "FR"), "sports: not another country's")
+check(SportsCatalog.league("racing/nascar-premier")?.logo?.hasPrefix("https://") == true, "sports: a league ESPN has no logo for gets Wikipedia's")
+check(SportsCatalog.league("soccer/ger.1")?.logo == nil, "sports: ESPN's leagues keep ESPN's logo")
+let changed = SportsCatalog.toggled(bundesliga, region: "OTHER", country: "DE", changed: [])
+check(changed == ["soccer/ger.1"] && !SportsCatalog.shown(bundesliga, region: "OTHER", country: "DE", changed: changed), "sports: league off")
+let stale = SportsStale.fix(games[0], sport: .football, now: games[0].start.addingTimeInterval(6 * 3600))
+check(stale.state == .post && stale.home?.score == nil, "sports: an old live copy is over")
+
+// MARK: Sports (step 17c): a game's summary
+
+let summaryJSON = """
+{"keyEvents":[{"type":{"text":"Goal"},"clock":{"displayValue":"12'"},"team":{"displayName":"Dortmund"},"text":"Goal! Dortmund 1, Bayern 0."},
+              {"type":{"text":"Yellow Card"},"clock":{"displayValue":"30'"}},
+              {"type":{"text":"Goal - Missed"},"clock":{"displayValue":"40'"}}],
+ "boxscore":{"teams":[{"homeAway":"away","team":{"id":"132"},"statistics":[{"name":"possessionPct","label":"Possession","displayValue":"58.1"},{"name":"totalShots","label":"Shots","displayValue":"12"}]},
+                      {"homeAway":"home","team":{"id":"124"},"statistics":[{"name":"possessionPct","label":"Possession","displayValue":"41.9"},{"name":"totalShots","label":"Shots","displayValue":"9"}]}]},
+ "lastFiveGames":[{"team":{"id":"124"},"events":[{"gameResult":"W"},{"gameResult":"D"},{"gameResult":"L"}]}],
+ "gameInfo":{"venue":{"fullName":"Signal Iduna Park","address":{"city":"Dortmund","country":"Germany"}},"attendance":81365,
+             "officials":[{"displayName":"Felix Zwayer","position":{"name":"Referee"}}]},
+ "predictor":{"homeTeam":{"gameProjection":"40.1"},"awayTeam":{"gameProjection":"35.2"}}}
+"""
+let extras = SportsSummary.parse(Data(summaryJSON.utf8), event: games[0], sport: .football)
+check(extras.plays.count == 1 && extras.plays.first?.clock == "12'", "summary: goals only (no cards, no misses)")
+check(extras.stats.first?.label == "POSSESSION" && extras.stats.first?.home == "41.9" && extras.stats.first?.awayValue == 58.1, "summary: stats home and away")
+check(extras.form.first?.results == ["L", "D", "W"] && extras.form.first?.team == "Dortmund", "summary: form newest last")
+check(extras.venue == "Signal Iduna Park" && extras.city == "Dortmund, Germany" && extras.referee == "Felix Zwayer" && extras.attendance == 81365, "summary: match info")
+check(extras.homeWin == 40.1 && extras.awayWin == 35.2 && abs((extras.draw ?? 0) - 24.7) < 0.01, "summary: chances with the draw")
+check(SportsSummary.number("24:12") == 1452 && SportsSummary.number("4-11") == 4 && SportsSummary.number("54.2%") == 54.2, "summary: numbers for the bars")
+
+// MARK: Sports (step 17d): 3. Liga, tables, regions
+
+let liga3 = SportsCatalog.league("openligadb/bl3")!
+check(SportsCatalog.inRegion(liga3, region: "DE", country: "US") && !SportsCatalog.inRegion(liga3, region: "OTHER", country: "FR"), "sports: the 3. Liga for Germany")
+check(SportsCatalog.region(ofCountry: "DE") == "DE" && SportsCatalog.region(ofCountry: "GB") == "UK", "sports: Germany is a region")
+check(SportsCatalog.inRegion(SportsCatalog.league("soccer/uefa.champions")!, region: "DE", country: "US"), "sports: a country gets what's on everywhere else")
+check(SportsCatalog.all.firstIndex { $0.id == "openligadb/bl3" } == (SportsCatalog.all.firstIndex { $0.id == "soccer/ger.2" } ?? -9) + 1, "sports: 3. Liga after the 2. Bundesliga")
+let ligaJSON = """
+[{"matchID":1,"matchDateTimeUTC":"2026-11-22T18:30:00Z","matchIsFinished":true,"group":{"groupName":"14. Spieltag"},
+  "team1":{"teamId":107,"teamName":"MSV Duisburg","shortName":"Duisburg","teamIconUrl":"https://upload.wikimedia.org/wikipedia/en/c/c8/Msv.svg"},
+  "team2":{"teamId":102,"teamName":"Hansa Rostock","shortName":"Rostock","teamIconUrl":"https://x/y.png"},
+  "matchResults":[{"resultTypeID":1,"pointsTeam1":0,"pointsTeam2":0},{"resultTypeID":2,"pointsTeam1":2,"pointsTeam2":0}],
+  "goals":[{"scoreTeam1":1,"scoreTeam2":0,"matchMinute":68,"goalGetterName":"D. Kother","scoringTeamId":107,"isPenalty":true}]},
+ {"matchID":2,"matchDateTimeUTC":"2026-11-27T18:00:00Z","matchIsFinished":false,
+  "team1":{"teamId":1,"teamName":"A"},"team2":{"teamId":2,"teamName":"B"},"matchResults":[],"goals":[]}]
+"""
+let liga = SportsOpenLiga.parseMatches(liga3, data: Data(ligaJSON.utf8), now: Date(timeIntervalSince1970: 1_795_806_000))
+check(liga.events.count == 2 && liga.events[0].state == .post && liga.events[0].home?.score == "2" && liga.events[0].home?.winner == true, "liga: final score")
+check(liga.events[0].subtitle == "14. Spieltag" && liga.events[0].title == "Duisburg v Rostock", "liga: round and names")
+check(liga.events[0].home?.team.logo == "https://upload.wikimedia.org/wikipedia/en/thumb/c/c8/Msv.svg/250px-Msv.svg.png", "liga: SVG logos as PNG")
+check(liga.goals[liga.events[0].id]?.first?.text == "D. Kother (pen.)" && liga.goals[liga.events[0].id]?.first?.team == "Duisburg", "liga: goals")
+check(liga.events[1].state == .live && liga.events[1].home?.score == "0", "liga: started and not over is live")
+check(SportsOpenLiga.season(Date(timeIntervalSince1970: 1_795_806_000)) == 2026, "liga: season 2026/27")
+let tableJSON = """
+[{"teamInfoId":2199,"teamName":"Viktoria Köln","shortName":"Viktoria Köln","points":32,"goals":42,"opponentGoals":19,"matches":14,"won":10,"lost":2,"draw":2,"goalDiff":23}]
+"""
+let ligaTable = SportsOpenLiga.parseTable(liga3, data: Data(tableJSON.utf8))
+check(ligaTable?.groups.first?.rows.first?.values["points"] == "32" && ligaTable?.groups.first?.rows.first?.values["pointDifferential"] == "+23", "liga: table")
+check(ligaTable?.placeText("2199") == "1st · 3. Liga", "liga: place in the table")
+let espnTable = """
+{"children":[{"name":"Bundesliga","standings":{"entries":[
+ {"team":{"id":"124","displayName":"Borussia Dortmund","logos":[{"href":"https://a.espncdn.com/bvb.png"}]},"note":{"description":"Champions League","color":"#81D6AC"},
+  "stats":[{"name":"rank","value":2,"displayValue":"2"},{"name":"gamesPlayed","displayValue":"11"},{"name":"points","displayValue":"24"},{"name":"ties","displayValue":"3"},{"name":"pointDifferential","displayValue":"+12"}]},
+ {"team":{"id":"132","displayName":"Bayern Munich"},"stats":[{"name":"rank","value":1,"displayValue":"1"},{"name":"gamesPlayed","displayValue":"11"},{"name":"points","displayValue":"31"}]}]}}]}
+"""
+let table = SportsStandings.parseESPN(bundesliga, data: Data(espnTable.utf8))
+check(table?.kind == .table && table?.groups.first?.rows.first?.name == "Bayern Munich", "standings: in rank order")
+check(table?.find("124")?.row.zone?.color == 0xFF81D6AC && table?.columns.map(\.key).contains("points") == true, "standings: zone colour and columns")
+check(table?.around(["124"]).rows.last?.mine == true, "standings: mini table marks the game's team")
+
+// Teams: season, leaders, top scorers, football by country (17d)
+let schedSeason = SportsTeams.scheduleSeason(Data(#"{"season":{"year":2026,"type":14358}}"#.utf8))
+check(schedSeason?.year == 2026 && schedSeason?.type == 14358, "teams: the schedule's season")
+check(SportsTeams.leadersURL(bundesliga, teamID: "124", year: 2026, type: 14358)?.absoluteString
+      == "https://sports.core.api.espn.com/v2/sports/soccer/leagues/ger.1/seasons/2026/types/1/teams/124/leaders",
+      "teams: football's leaders are of type 1")
+let leadersJSON = """
+{"categories":[
+ {"name":"goalsLeaders","displayName":"Goals","leaders":[{"value":5.0,"athlete":{"$ref":"http://sports.core.api.espn.com/v2/sports/soccer/leagues/ger.1/seasons/2026/athletes/281122"}}]},
+ {"name":"assistsLeaders","displayName":"Assists","leaders":[{"value":2.0,"athlete":{"$ref":"http://sports.core.api.espn.com/v2/sports/soccer/leagues/ger.1/seasons/2026/athletes/324820"}}]},
+ {"name":"goals","displayName":"Goals","leaders":[{"value":5.0,"athlete":{"$ref":"http://x/1"}}]},
+ {"name":"saves","displayName":"Saves","leaders":[{"value":28.0,"athlete":{"$ref":"http://x/2"}}]}]}
+"""
+let picks = SportsTeams.parseLeaders(Data(leadersJSON.utf8))
+check(picks.map(\.category) == ["Goals", "Assists"] && picks.first?.value == "5", "teams: goals and assists, each once")
+check(picks.first?.athleteURL.absoluteString.hasPrefix("https://") == true, "teams: the player asked over https")
+let athleteJSON = #"{"displayName":"Felix Nmecha","jersey":"8","flag":{"href":"https://a.espncdn.com/i/teamlogos/countries/500/ger.png"}}"#
+let topScorer = picks.first.flatMap { SportsTeams.leader($0, athlete: Data(athleteJSON.utf8)) }
+check(topScorer?.name == "Felix Nmecha" && topScorer?.jersey == "8" && topScorer?.headshot == nil && topScorer?.flag != nil,
+      "teams: the player's name, number and flag")
+check(SportsTeams.format(27.25) == "27.2" || SportsTeams.format(27.25) == "27.3", "teams: one decimal")
+let seasonGoals: [[SportsScoringPlay]] = [
+    [SportsScoringPlay(clock: "10'", team: "MSV Duisburg", text: "Tim Müller", awayScore: nil, homeScore: nil),
+     SportsScoringPlay(clock: "50'", team: "MSV Duisburg", text: "Tim Müller (pen.)", awayScore: nil, homeScore: nil)],
+    [SportsScoringPlay(clock: "20'", team: "MSV Duisburg", text: "Jan Ober (o.g.)", awayScore: nil, homeScore: nil),
+     SportsScoringPlay(clock: "30'", team: "Rot-Weiss Essen", text: "Ahmet Arslan", awayScore: nil, homeScore: nil)],
+]
+let duisburgTop = SportsTeams.openLigaScorers(team: "MSV Duisburg", goals: seasonGoals)
+check(duisburgTop.first?.name == "Tim Müller" && duisburgTop.first?.value == "2", "teams: 3. Liga top scorer, penalties count, own goals don't")
+check(SportsTeams.footballArea(liga3) == "ger" && SportsTeams.footballArea(bundesliga) == "ger", "teams: the 3. Liga is Germany's")
+let areaOrder = SportsTeams.orderedAreas(["eng", "uefa", "ger", "fifa", "esp"], country: "DE")
+check(areaOrder == ["ger", "uefa", "fifa", "eng", "esp"], "teams: your country, the confederations, then A to Z")
+
+// Round 8: scorers, sports order, cups, stadium pictures (17d)
+let messyGoals: [[SportsScoringPlay]] = [[
+    SportsScoringPlay(clock: "1'", team: "Rot-Weiss Essen", text: "", awayScore: nil, homeScore: nil),
+    SportsScoringPlay(clock: "2'", team: "Rot-Weiss Essen", text: "", awayScore: nil, homeScore: nil),
+    SportsScoringPlay(clock: "3'", team: "Rot-Weiss Essen", text: "", awayScore: nil, homeScore: nil),
+    SportsScoringPlay(clock: "4'", team: "Rot-Weiss Essen", text: "Jaka Potocnik", awayScore: nil, homeScore: nil),
+    SportsScoringPlay(clock: "5'", team: "Rot-Weiss Essen", text: "Jaka Cuber Potocnik", awayScore: nil, homeScore: nil),
+    SportsScoringPlay(clock: "6'", team: "Rot-Weiss Essen", text: "S. Telalovic", awayScore: nil, homeScore: nil),
+]]
+let essenTop = SportsTeams.openLigaScorers(team: "Rot-Weiss Essen", goals: messyGoals)
+check(essenTop.first?.name == "Jaka Cuber Potocnik" && essenTop.first?.value == "2",
+      "scorers: goals without a name left out, one player's spellings counted once")
+check(SportsTeams.openLigaScorers(team: "Rot-Weiss Essen", goals: [[messyGoals[0][5]]]).isEmpty, "scorers: one goal is not enough")
+check(SportsTeams.scorerKey("J. Potocnik") == SportsTeams.scorerKey("Jaka Cuber Potocnik") && SportsTeams.scorerKey(" ") == nil,
+      "scorers: initial and surname")
+let customOrder = SportsCatalog.sportsOrder(custom: ["tennis", "nonsense", "football"], region: "OTHER")
+check(Array(customOrder.prefix(3)) == [.tennis, .football, .racing] && customOrder.count == Sport.allCases.count,
+      "sports: yours first, then the region's, each once")
+let movedOrder = SportsCatalog.moving(.racing, by: -1, among: [.football, .racing, .tennis], order: SportsCatalog.sportsOrder(region: "OTHER"))
+check(Array(movedOrder.prefix(3)) == ["racing", "football", "tennis"], "sports: moved up among the ones listed")
+check(SportsCatalog.withoutTable.contains("soccer/ger.dfb_pokal") && !SportsCatalog.withoutTable.contains("soccer/ger.1")
+      && SportsCatalog.withoutTable.allSatisfy { SportsCatalog.league($0) != nil }, "tables: cups known without a table, all in the catalogue")
+let wikiPage = #"{"query":{"pages":[{"title":"Weserstadion","pageprops":{"wikibase_item":"Q154475"},"extract":"The Weserstadion is a football stadium in Bremen, Germany.","thumbnail":{"source":"https://upload.wikimedia.org/x.jpg"}}]}}"#
+let weser = SportsVenues.parsePage(Data(wikiPage.utf8))
+let weserItem = #"{"entities":{"Q154475":{"claims":{"P31":[{"mainsnak":{"datavalue":{"value":{"id":"Q1154710"}}}}],"P1083":[{"mainsnak":{"datavalue":{"value":{"amount":"+42100"}}}}]}}}}"#
+check(weser?.item == "Q154475" && weser?.image == "https://upload.wikimedia.org/x.jpg", "venues: the article's item and picture")
+check(weser.map { SportsVenues.isVenue($0, item: Data(weserItem.utf8), city: "Bremen") } == true, "venues: a stadium in the city given")
+check(weser.map { SportsVenues.isVenue($0, item: Data(weserItem.utf8), city: "Minden") } == false, "venues: another city's is not taken")
+let oldGround = #"{"entities":{"Q154475":{"claims":{"P1083":[{"mainsnak":{"datavalue":{"value":{"amount":"+20000"}}}}],"P576":[{"mainsnak":{"datavalue":{"value":{"time":"+2012"}}}}]}}}}"#
+check(weser.map { SportsVenues.isVenue($0, item: Data(oldGround.utf8), city: "Bremen") } == false, "venues: a demolished ground is not taken")
+let district = #"{"entities":{"Q154475":{"claims":{"P31":[{"mainsnak":{"datavalue":{"value":{"id":"Q1739536"}}}}]}}}}"#
+check(weser.map { SportsVenues.isVenue($0, item: Data(district.utf8), city: "Bremen") } == false, "venues: a district of the same name is not taken")
+let disambiguation = #"{"query":{"pages":[{"title":"Arsenal","pageprops":{"disambiguation":"","wikibase_item":"Q1"},"extract":"Arsenal may refer to"}]}}"#
+check(SportsVenues.parsePage(Data(disambiguation.utf8))?.disambiguation == true
+      && SportsVenues.parsePage(Data(#"{"query":{"pages":[{"title":"X","missing":true}]}}"#.utf8)) == nil, "venues: no disambiguation, no missing page")
+let clubItem = #"{"entities":{"Q1":{"claims":{"P115":[{"mainsnak":{"datavalue":{"value":{"id":"Q571520"}}},"qualifiers":{"P582":[{}]}},{"mainsnak":{"datavalue":{"value":{"id":"Q1656716"}}}}]}}}}"#
+check(SportsVenues.homeGround(team: Data(clubItem.utf8), item: "Q1") == "Q1656716", "venues: the team's current ground, not its old one")
+let groundItem = #"{"entities":{"Q1656716":{"claims":{"P18":[{"mainsnak":{"datavalue":{"value":"Stadion essen.jpg"}}}]}}}}"#
+check(SportsVenues.groundImage(Data(groundItem.utf8), item: "Q1656716") == "https://commons.wikimedia.org/wiki/Special:FilePath/Stadion_essen.jpg?width=1920",
+      "venues: the ground's Commons picture")
+check(SportsVenueQuery(venue: "Stadion an der Hafenstraße", city: "Essen").key == "v:stadion an der hafenstrasse|essen"
+      && SportsVenueQuery(team: "Rot-Weiss Essen").key == "t:rot weiss essen" && SportsVenueQuery().key == nil, "venues: the cache key")
+
+// Round 9: timeline, line-ups, odds, player photos (17d)
+let keyEventsJSON = """
+{"keyEvents":[
+ {"type":{"type":"kickoff"},"clock":{"displayValue":"0'"},"period":{"number":1}},
+ {"type":{"type":"penalty---scored"},"clock":{"displayValue":"27'"},"period":{"number":1},"team":{"id":"268"},"participants":[{"athlete":{"displayName":"Kevin Diks"}}]},
+ {"type":{"type":"yellow-card"},"clock":{"displayValue":"36'"},"period":{"number":1},"team":{"id":"268"},"participants":[{"athlete":{"displayName":"Jens Castrop"}}]},
+ {"type":{"type":"goal"},"clock":{"displayValue":"38'"},"period":{"number":1},"team":{"id":"137"},"participants":[{"athlete":{"displayName":"Eren Dinkci"}}]},
+ {"type":{"type":"substitution"},"clock":{"displayValue":"45'"},"period":{"number":2},"team":{"id":"137"},"participants":[{"athlete":{"displayName":"Mick Schmetgens"}},{"athlete":{"displayName":"Paul Erevbenagie"}}]},
+ {"type":{"type":"goal---volley"},"clock":{"displayValue":"90'+2'"},"period":{"number":2},"team":{"id":"137"},"participants":[{"athlete":{"displayName":"Niclas Füllkrug"}},{"athlete":{"displayName":"Romano Schmid"}}]}
+]}
+"""
+let gameMoments = SportsMoments.parse(Data(keyEventsJSON.utf8), sport: .football, homeId: "137", finalHome: "2", finalAway: "1")
+check(gameMoments.map(\.kind) == [.penaltyGoal, .yellow, .goal, .sub, .goal], "timeline: penalty, card, goal, substitution, goal; no kick-off")
+check(gameMoments.map(\.score) == ["0–1", nil, "1–1", nil, "2–1"], "timeline: the score after each goal, home first")
+check(gameMoments[3].player == "Mick Schmetgens" && gameMoments[3].detail == "Paul Erevbenagie" && gameMoments[3].home == true,
+      "timeline: who came on, who went off, whose")
+check(gameMoments[4].detail == "Romano Schmid" && gameMoments[1].detail == nil, "timeline: the assist; a card has none")
+let wrongCount = SportsMoments.parse(Data(keyEventsJSON.utf8), sport: .football, homeId: "137", finalHome: "3", finalAway: "1")
+check(wrongCount.allSatisfy { $0.score == nil }, "timeline: no scores when the count misses the final score")
+let nflPlays = #"{"scoringPlays":[{"period":{"number":2},"clock":{"displayValue":"4:12"},"team":{"id":"4"},"scoringType":{"abbreviation":"TD"},"text":"Chase 12 Yd pass","homeScore":7,"awayScore":3}]}"#
+let nflMoments = SportsMoments.parse(Data(nflPlays.utf8), sport: .americanFootball, homeId: "4", finalHome: nil, finalAway: nil)
+check(nflMoments.first?.kind == .score && nflMoments.first?.detail == "TD" && nflMoments.first?.score == "7–3"
+      && nflMoments.first?.period == 2 && nflMoments.first?.home == true, "timeline: other sports' scoring plays with their kind")
+let olMoments = SportsOpenLiga.moments([SportsScoringPlay(clock: "12'", team: "MSV Duisburg", text: "Tim Müller (pen.)", awayScore: "0", homeScore: "1")],
+                                       home: "MSV Duisburg")
+check(olMoments.first?.kind == .penaltyGoal && olMoments.first?.player == "Tim Müller" && olMoments.first?.score == "1–0"
+      && olMoments.first?.home == true, "timeline: the 3. Liga's goals")
+
+func starter(_ position: String, _ place: Int, _ jersey: String) -> SportsLineupPlayer {
+    SportsLineupPlayer(name: "P" + jersey, shortName: "P" + jersey, jersey: jersey, position: position, formationPlace: place, starter: true)
+}
+let bremen = [starter("G", 1, "1"), starter("CD-L", 6, "32"), starter("CD-R", 5, "5"), starter("LB", 3, "2"), starter("RB", 2, "13"),
+              starter("AM", 10, "20"), starter("LM", 4, "44"), starter("RM", 8, "15"), starter("F", 9, "10"),
+              starter("AM-L", 11, "38"), starter("AM-R", 7, "18")]
+let bremenRows = SportsMoments.pitchRows(bremen, formation: "4-2-3-1")
+check(bremenRows?.map(\.count) == [1, 4, 2, 3, 1], "line-ups: 4-2-3-1 from the goalkeeper forward")
+check(bremenRows?[1].map(\.jersey) == ["2", "32", "5", "13"] && bremenRows?[3].map(\.jersey) == ["38", "20", "18"],
+      "line-ups: each row left to right")
+let gladbach = [starter("G", 1, "33"), starter("CD-L", 6, "16"), starter("CD", 5, "2"), starter("CD-R", 4, "4"),
+                starter("LWB", 3, "29"), starter("RWB", 2, "17"), starter("CM-L", 8, "10"), starter("CM-R", 7, "47"),
+                starter("AM-L", 11, "36"), starter("AM-R", 10, "9"), starter("F", 9, "18")]
+check(SportsMoments.pitchRows(gladbach, formation: "3-4-2-1")?.map(\.count) == [1, 3, 4, 2, 1], "line-ups: 3-4-2-1 with wing-backs in midfield")
+check(SportsMoments.pitchRows(gladbach, formation: nil)?.first?.first?.jersey == "33", "line-ups: rows from positions without a formation")
+check(SportsMoments.pitchRows(bremen.map { starter($0.jersey == "1" ? "G" : "XYZ", 0, $0.jersey ?? "") }, formation: "4-4-2") == nil,
+      "line-ups: unknown positions make no picture")
+let fives = [starter("PG", 0, "1"), starter("SG", 0, "2"), starter("SF", 0, "3"), starter("PF", 0, "4"), starter("C", 0, "5")]
+check(SportsMoments.groupRows(fives, sport: .basketball).map(\.count) == [2, 2, 1], "line-ups: basketball guards, forwards, centre")
+let rosterJSON = """
+{"rosters":[{"team":{"id":"137"},"formation":"4-2-3-1","roster":[
+ {"starter":true,"formationPlace":"9","jersey":"10","position":{"abbreviation":"F"},"athlete":{"displayName":"Niclas Füllkrug","shortName":"N. Füllkrug"},
+  "plays":[{"clock":{"displayValue":"44'"},"yellowCard":true},{"clock":{"displayValue":"90'+2'"},"didScore":true}]},
+ {"starter":false,"subbedIn":true,"jersey":"14","position":{"abbreviation":"SUB"},"athlete":{"displayName":"Senne Lynen","shortName":"S. Lynen"},
+  "plays":[{"clock":{"displayValue":"86'"},"substitution":true}]}]}]}
+"""
+let parsedRoster = (try? JSONSerialization.jsonObject(with: Data(rosterJSON.utf8))) as? [String: Any] ?? [:]
+let rosterPlayers = SportsMoments.lineups(parsedRoster)["137"]?.players ?? []
+check(rosterPlayers.first?.goals == 1 && rosterPlayers.first?.yellow == true && rosterPlayers.first?.formationPlace == 9,
+      "line-ups: a starter's goal and card")
+check(rosterPlayers.last?.subbedOn == "86'" && rosterPlayers.last?.starter == false, "line-ups: when a substitute came on")
+
+let betOdds = SportsOdds.parse([["provider": ["name": "Bet 365"], "homeTeamOdds": ["value": 8.0], "awayTeamOdds": ["value": 1.286],
+                                 "drawOdds": ["value": 6.5]]])
+check(betOdds?.home == 8.0 && betOdds?.draw == 6.5 && betOdds?.provider == "Bet 365", "odds: decimals as given")
+let dkOdds = SportsOdds.parse([["provider": ["displayName": "DraftKings"], "overUnder": 2.5,
+                                "moneyline": ["home": ["close": ["odds": "+150"]], "away": ["close": ["odds": "-200"]],
+                                              "draw": ["open": ["odds": "+265"]]]]])
+check(dkOdds?.home == 2.5 && dkOdds?.away == 1.5 && abs((dkOdds?.draw ?? 0) - 3.65) < 0.001 && dkOdds?.overUnder == 2.5,
+      "odds: money lines as decimals")
+check(SportsOdds.american(2.5) == "+150" && SportsOdds.american(1.5) == "-200" && SportsOdds.text(nil, us: false) == "–",
+      "odds: back to money lines for the US")
+check(SportsOdds.parse([["provider": ["name": "X"]]]) == nil, "odds: none without numbers")
+
+let players = #"{"entities":{"Q1":{"claims":{"P106":[{"mainsnak":{"datavalue":{"value":{"id":"Q937857"}}}}],"P54":[{"mainsnak":{"datavalue":{"value":{"id":"Q41420"}}}}],"P18":[{"mainsnak":{"datavalue":{"value":"Jobe Bellingham May 2022.jpg"}}}]}},"Q2":{"claims":{"P106":[{"mainsnak":{"datavalue":{"value":{"id":"Q937857"}}}}],"P54":[{"mainsnak":{"datavalue":{"value":{"id":"Q41420"}}},"qualifiers":{"P582":[{}]}}],"P18":[{"mainsnak":{"datavalue":{"value":"Old.jpg"}}}]}}}}"#
+check(SportsVenues.playerImage(Data(players.utf8), ids: ["Q2", "Q1"], team: "Q41420")?.hasSuffix("Jobe_Bellingham_May_2022.jpg?width=1920") == true,
+      "photos: the player of the team now, not a former one")
+check(SportsVenues.playerImage(Data(players.utf8), ids: ["Q1"], team: "Q9") == nil, "photos: a namesake at another team is not taken")
+check(SportsVenueQuery(team: "Borussia Dortmund", player: "Jobe Bellingham").key == "p:jobe bellingham|borussia dortmund", "photos: the cache key")
+let twoGroups = SportsStandings(leagueId: "x", kind: .table, columns: [], groups: [
+    SportsStandingsGroup(name: "A", rows: [SportsStandingsRow(id: "1", name: "One", shortName: "One", logo: nil, pos: 1, values: [:])]),
+    SportsStandingsGroup(name: "B", rows: [SportsStandingsRow(id: "2", name: "Two", shortName: "Two", logo: nil, pos: 1, values: [:])])])
+check(twoGroups.groups(of: ["2"]).groups.map(\.name) == ["B"], "tables: a game's page shows its teams' group")
+
+// Round 10: sections with their own numbers, records, photos not logos (17d)
+let sectioned = SportsMoments.sections(gameMoments)
+let numbers = sectioned.flatMap { $0.items.map(\.index) }
+check(sectioned.map(\.period) == [1, 2] && numbers.count == gameMoments.count && Set(numbers).count == numbers.count,
+      "timeline: every moment of every half kept, each with its own number")
+check(SportsMoments.record("3-4-4", draws: true) == "3W · 4D · 4L" && SportsMoments.record("10-2", draws: false) == "10W · 2L"
+      && SportsMoments.record("Top 4", draws: true) == "Top 4", "records: won, drawn, lost the short way")
+check(!SportsVenues.isPhoto("https://upload.wikimedia.org/RheinEnergieSTADION_Logo.svg/1920px.png")
+      && SportsVenues.isPhoto("https://upload.wikimedia.org/Germany_bremen_stadium.jpg"), "venues: a logo is not a stadium photo")
+let logoGround = #"{"entities":{"Q7":{"claims":{"P18":[{"mainsnak":{"datavalue":{"value":"Stadium logo.svg"}}}]}}}}"#
+check(SportsVenues.groundImage(Data(logoGround.utf8), item: "Q7") == nil, "venues: a drawing on Wikidata is not taken either")
+check(SportsOdds.line(2.5).count == 3 && SportsOdds.line(48).count == 2, "odds: the over/under line, one decimal when it has one")
+
+// Round 11: table lines apart per competition, league order, logo links (17d)
+check(SportsStandings.rowKey(league: "soccer/eng.1", group: "Premier League", team: "364")
+      != SportsStandings.rowKey(league: "soccer/uefa.champions", group: "League Phase", team: "364"),
+      "tables: Liverpool's line in the Premier League is not its line in the Champions League")
+check(SportsStandings.rowKey(league: "soccer/ger.1", group: "x", team: "126")
+      != SportsStandings.rowKey(league: "openligadb/bl3", group: "x", team: "126"), "tables: ESPN's and OpenLigaDB's numbers never meet")
+check(SportsStandings.phaseName("League Phase", league: "Champions League") == "League Phase"
+      && SportsStandings.phaseName("2026-27 German Bundesliga", league: "Bundesliga") == nil
+      && SportsStandings.phaseName("3. Liga", league: "3. Liga") == nil, "tables: a phase's name, not a season's")
+let leagueA = SportsCatalog.all[0], leagueB = SportsCatalog.all[1], leagueC = SportsCatalog.all[2]
+check(SportsCatalog.ordered([leagueA, leagueB, leagueC], custom: [leagueC.id]).map(\.id) == [leagueC.id, leagueA.id, leagueB.id],
+      "leagues: yours first, the rest as they came")
+check(SportsCatalog.movingLeague("c", to: 0, among: ["a", "b", "c"]) == ["c", "a", "b"]
+      && SportsCatalog.movingLeague("a", to: 9, among: ["a", "b", "c"]) == ["b", "c", "a"], "leagues: moved to the front, to the end")
+let fortuna = SportsOpenLiga.logo("https://upload.wikimedia.org/wikipedia/commons/thumb/d/d0/SC_Fortuna_Koeln_Logo_2013–2019%2C_2026–.svg/250px-SC_Fortuna_Koeln_Logo_2013–2019%2C_2026–.svg.png")
+check(fortuna?.contains("–") == false && fortuna?.contains("2013%E2%80%932019") == true && fortuna.flatMap(URL.init(string:)) != nil,
+      "logos: a half-encoded link encoded one way")
+check(SportsOpenLiga.logo("https://upload.wikimedia.org/wikipedia/commons/c/c0/Rot-Weiss_Essen.png")
+      == "https://upload.wikimedia.org/wikipedia/commons/c/c0/Rot-Weiss_Essen.png", "logos: a clean link stays as it is")
+
+// Round 12: API-Football (17h)
+check(SportsAPIFootball.nameScore("TSG 1899 Hoffenheim II", "Hoffenheim II") == 1
+      && SportsAPIFootball.nameScore("SG Sonnenhof Großaspach", "Grossaspach") == 1
+      && SportsAPIFootball.nameScore("Hoffenheim II", "Hoffenheim") < 1, "api-football: club names alike, a second team apart")
+let afKickoff = Date(timeIntervalSince1970: 1_796_000_000)
+let afFixtures = [
+    SportsAPIFootball.Fixture(id: 1, homeID: 10, awayID: 11, home: "Hoffenheim II", away: "Rot-Weiss Essen", kickoff: afKickoff),
+    SportsAPIFootball.Fixture(id: 2, homeID: 12, awayID: 13, home: "MSV Duisburg", away: "Verl", kickoff: afKickoff),
+]
+let afMatch = SportsAPIFootball.match(home: "Rot-Weiss Essen", away: "TSG 1899 Hoffenheim II", kickoff: afKickoff.addingTimeInterval(600), in: afFixtures)
+check(afMatch?.fixture.id == 1 && afMatch?.swapped == true, "api-football: our game found, home and away the other way round")
+check(SportsAPIFootball.match(home: "Rot-Weiss Essen", away: "Hoffenheim II", kickoff: afKickoff.addingTimeInterval(4 * 3600), in: afFixtures) == nil,
+      "api-football: not another day's game")
+let afDetailJSON = """
+{"response":[{"fixture":{"id":1,"referee":"Tobias Welz, Germany","venue":{"name":"Stadion an der Hafenstraße","city":"Essen"}},
+ "teams":{"home":{"id":10,"name":"Hoffenheim II"},"away":{"id":11,"name":"Rot-Weiss Essen"}},
+ "goals":{"home":0,"away":2},
+ "events":[
+  {"time":{"elapsed":12,"extra":null},"team":{"id":11},"player":{"id":101,"name":"S. Telalovic"},"assist":{"id":102,"name":"M. Janssen"},"type":"Goal","detail":"Normal Goal"},
+  {"time":{"elapsed":30,"extra":null},"team":{"id":10},"player":{"id":201,"name":"A. Kerr"},"assist":{"id":null,"name":null},"type":"Card","detail":"Yellow Card"},
+  {"time":{"elapsed":45,"extra":2},"team":{"id":10},"player":{"id":202,"name":"B. Ozer"},"assist":{"id":null,"name":null},"type":"Goal","detail":"Own Goal"},
+  {"time":{"elapsed":70,"extra":null},"team":{"id":11},"player":{"id":103,"name":"J. Potocnik"},"assist":{"id":102,"name":"M. Janssen"},"type":"subst","detail":"Substitution 1"}
+ ],
+ "lineups":[
+  {"team":{"id":11,"name":"Rot-Weiss Essen"},"formation":"4-4-2","startXI":[
+    {"player":{"id":100,"name":"J. Golz","number":1,"pos":"G","grid":"1:1"}},
+    {"player":{"id":101,"name":"S. Telalovic","number":9,"pos":"F","grid":"4:1"}},
+    {"player":{"id":102,"name":"M. Janssen","number":10,"pos":"M","grid":"3:2"}}],
+   "substitutes":[{"player":{"id":103,"name":"J. Potocnik","number":20,"pos":"F","grid":null}}]}],
+ "statistics":[
+  {"team":{"id":10},"statistics":[{"type":"Ball Possession","value":"45%"},{"type":"Total Shots","value":8}]},
+  {"team":{"id":11},"statistics":[{"type":"Ball Possession","value":"55%"},{"type":"Total Shots","value":13}]}]}]}
+"""
+let afHome = SportsSide(team: TeamInfo(leagueId: "openligadb/bl3", id: "e", name: "Rot-Weiss Essen", fullName: "Rot-Weiss Essen", abbr: "RWE"),
+                        score: "2", record: nil, winner: true, home: true)
+let afAway = SportsSide(team: TeamInfo(leagueId: "openligadb/bl3", id: "h", name: "Hoffenheim II", fullName: "TSG 1899 Hoffenheim II", abbr: "TSG"),
+                        score: "0", record: nil, winner: false, home: false)
+let afDetail = SportsAPIFootball.parseDetail(Data(afDetailJSON.utf8), swapped: true, ourHome: afHome, ourAway: afAway)
+check(afDetail?.moments.map(\.kind) == [.goal, .yellow, .ownGoal, .sub], "api-football: goal, card, own goal, substitution")
+check(afDetail?.moments.first?.home == true && afDetail?.moments.first?.detail == "M. Janssen" && afDetail?.moments.first?.score == "1–0",
+      "api-football: our home team's goal with its assist and the score")
+check(afDetail?.moments[2].home == true && afDetail?.moments[2].score == "2–0", "api-football: an own goal counts for the other team")
+check(afDetail?.moments[3].player == "J. Potocnik" && afDetail?.moments[3].detail == "M. Janssen",
+      "api-football: who came on, who went off (whoever was on the pitch went off)")
+check(afDetail?.home?.formation == "4-4-2" && afDetail?.home?.starters.first(where: { $0.jersey == "9" })?.goals == 1
+      && afDetail?.home?.starters.first(where: { $0.jersey == "10" })?.subbedOff == "70'"
+      && afDetail?.home?.bench.first?.subbedOn == "70'" && afDetail?.away == nil, "api-football: our home team's line-up with what each did")
+check(afDetail?.stats.first?.home == "55%" && afDetail?.stats.first?.away == "45%" && afDetail?.referee == "Tobias Welz"
+      && afDetail?.venue == "Stadion an der Hafenstraße", "api-football: stats ours, the referee and the venue")
+check(SportsAPIFootball.error(Data(#"{"errors":{"plan":"Free plans do not have access to this season."},"response":[]}"#.utf8))?.contains("Free plans") == true
+      && SportsAPIFootball.error(Data(#"{"errors":[],"response":[]}"#.utf8)) == nil, "api-football: its complaints, none when there are none")
+let afTop = #"{"response":[{"player":{"id":5,"name":"L. Lobinger","photo":"https://media.api-sports.io/football/players/5.png"},"statistics":[{"team":{"name":"Viktoria Köln"},"goals":{"total":8,"assists":2}}]},{"player":{"id":6,"name":"S. Telalovic","photo":"p.png"},"statistics":[{"team":{"name":"Rot-Weiss Essen"},"goals":{"total":4,"assists":1}}]}]}"#
+check(SportsAPIFootball.leader(Data(afTop.utf8), team: "Rot-Weiss Essen", category: "Goals")?.name == "S. Telalovic"
+      && SportsAPIFootball.leader(Data(afTop.utf8), team: "Rot-Weiss Essen", category: "Assists")?.value == "1", "api-football: the team's top scorer and assists")
+
+// Round 13: API-Football's free plan (a day's games, a club, its squad)
+let afDay = #"{"response":[{"fixture":{"id":7,"date":"2026-11-28T13:00:00+00:00"},"league":{"id":80},"teams":{"home":{"id":1,"name":"Rot-Weiß Essen"},"away":{"id":2,"name":"Hoffenheim II"}}},{"fixture":{"id":8,"date":"2026-11-28T13:00:00+00:00"},"league":{"id":79},"teams":{"home":{"id":3,"name":"Hertha BSC"},"away":{"id":4,"name":"Karlsruher SC"}}}]}"#
+check(SportsAPIFootball.parseFixtures(Data(afDay.utf8), league: 80).map(\.id) == [7] && SportsAPIFootball.parseFixtures(Data(afDay.utf8)).count == 2,
+      "api-football: a day's games, one competition's")
+let afTeams = #"{"response":[{"team":{"id":20,"name":"Hoffenheim II"}},{"team":{"id":21,"name":"1899 Hoffenheim"}}]}"#
+check(SportsAPIFootball.team(Data(afTeams.utf8), named: "TSG 1899 Hoffenheim") == 21
+      && SportsAPIFootball.team(Data(afTeams.utf8), named: "TSG 1899 Hoffenheim II") == 20, "api-football: the club, not its second team")
+let afSquad = #"{"response":[{"players":[{"name":"J. Potočnik","photo":"https://media.api-sports.io/football/players/9.png"}]}]}"#
+check(SportsAPIFootball.squadPhotos(Data(afSquad.utf8))[SportsTeams.scorerKey("Jaka Cuber Potocnik") ?? ""] != nil,
+      "api-football: a scorer's photo from his squad")
+
+// Round 14: games on your channels (17e), kits
+check(SportsGuideMatch.norm("Borussia Mönchengladbach & Co.") == " borussia monchengladbach and co ", "channels: words as the guide is read")
+let gmHome = SportsGuideMatch.names(fullName: "Werder Bremen", name: "Bremen", location: "Bremen", football: true)
+let gmAway = SportsGuideMatch.names(fullName: "Borussia Mönchengladbach", name: "Gladbach", location: nil, football: true)
+check(gmAway.strong.contains("gladbach") && gmAway.strong.contains("monchengladbach") && gmHome.strong.contains("werder bremen"),
+      "channels: a club's names and the ones the guides use")
+let gmKick = Date(timeIntervalSince1970: 1_796_000_000)
+let gmGame = SportsGuideMatch.Game(id: "g", strongA: gmHome.strong, weakA: gmHome.weak, strongB: gmAway.strong, weakB: gmAway.weak,
+                                   leagueWords: ["bundesliga"], start: gmKick)
+check(SportsGuideMatch.score(gmGame, title: "Bundesliga: SV Werder Bremen - Borussia Mönchengladbach", start: gmKick.addingTimeInterval(-15 * 60),
+                             end: gmKick.addingTimeInterval(2 * 3600)) == 100, "channels: both teams in the title")
+check(SportsGuideMatch.score(gmGame, title: "Bundesliga Highlights: Werder Bremen - Gladbach", start: gmKick.addingTimeInterval(3 * 3600),
+                             end: gmKick.addingTimeInterval(4 * 3600)) == 0
+      && SportsGuideMatch.score(gmGame, title: "Werder Bremen - Gladbach (Wiederholung)", start: gmKick, end: gmKick.addingTimeInterval(7200)) == 0,
+      "channels: highlights and replays aren't the game")
+check(SportsGuideMatch.score(gmGame, title: "Werder Bremen - Gladbach", start: gmKick.addingTimeInterval(2 * 3600),
+                             end: gmKick.addingTimeInterval(4 * 3600)) == 0, "channels: not a programme long after kick-off")
+check(SportsGuideMatch.score(gmGame, title: "Bundesliga Konferenz mit Werder Bremen", start: gmKick, end: gmKick.addingTimeInterval(7200)) == 58,
+      "channels: one team with the league, less sure")
+check(SportsGuideMatch.score(gmGame, title: "Werder Bremen v Gladbach", start: gmKick.addingTimeInterval(-2 * 3600),
+                             end: gmKick.addingTimeInterval(2 * 3600)) == 90, "channels: a long show starting early, a little less sure")
+check(SportsGuideMatch.nameScore(gmGame, channel: "DE: Bundesliga 03 | Werder Bremen vs Gladbach") == 95
+      && SportsGuideMatch.nameScore(gmGame, channel: "Sky Sport Bundesliga 3 HD") == 0, "channels: an event channel named after the game")
+let gmRanked = SportsGuideMatch.ranked([
+    .init(channelID: 1, score: 100, title: nil, start: nil, end: nil), .init(channelID: 2, score: 100, title: nil, start: nil, end: nil),
+    .init(channelID: 3, score: 58, title: nil, start: nil, end: nil), .init(channelID: 1, score: 90, title: nil, start: nil, end: nil)],
+    names: [1: "Sky Sport Bundesliga 3 SD", 2: "Sky Sport Bundesliga 3 FHD", 3: "Sky Sport News"], favorites: [])
+check(gmRanked.map(\.channelID) == [2, 1, 3], "channels: the surest and best picture first, each once")
+check(SportsMoments.hexColor("00cc00") == 0xFF00CC00 && SportsMoments.hexColor("#FFFFFF") == 0xFFFFFFFF && SportsMoments.hexColor("x") == nil,
+      "kits: the feed's colours")
+
+// Round 15: logo links, channels' regions, clubs' names
+let hansa = "https://upload.wikimedia.org/wikipedia/commons/thumb/8/8f/F.C._Hansa_Rostock_Logo.svg/960px-F.C._Hansa_Rostock_Logo.svg.png"
+check(SportsOpenLiga.clean(hansa + "?utm_source=de.wikipedia.org&utm_campaign=parser&utm_content=thumbnail") == hansa,
+      "logos: a link's tracking dropped, not encoded into the file's name")
+check(SportsOpenLiga.clean("https://example.org/a.png?width=100&utm_x=1") == "https://example.org/a.png?width=100",
+      "logos: a link's own query kept")
+check(SportsOpenLiga.thumbnail(hansa, pixels: 92).hasSuffix("/120px-F.C._Hansa_Rostock_Logo.svg.png")
+      && SportsOpenLiga.thumbnail(hansa, pixels: 400).hasSuffix("/500px-F.C._Hansa_Rostock_Logo.svg.png"),
+      "logos: Wikimedia's thumbnail about the size shown")
+let smallThumb = "https://upload.wikimedia.org/wikipedia/commons/thumb/8/89/X.svg/120px-X.svg.png"
+check(SportsOpenLiga.thumbnail(smallThumb, pixels: 400) == smallThumb
+      && SportsOpenLiga.thumbnail("https://upload.wikimedia.org/wikipedia/commons/c/c0/Rot-Weiss_Essen.png", pixels: 92)
+          == "https://upload.wikimedia.org/wikipedia/commons/c/c0/Rot-Weiss_Essen.png",
+      "logos: never wider than given, files as they are")
+check(SportsChannelRegions.code(name: "SKYGO: DAZN 1 4K", group: "DE| SKY GO SPORT VIP") == "lang:de"
+      && SportsChannelRegions.code(name: "PT: DAZN 1 4K", group: "PT| SPORT") == "lang:pt"
+      && SportsChannelRegions.code(name: "BR: SPORTV HD", group: nil) == "lang:pt"
+      && SportsChannelRegions.code(name: "[UK] Sky Sports Main Event", group: nil) == "UK",
+      "channels: where they're from, by their names and groups")
+check(SportsChannelRegions.code(name: "DE: Sky Sport 1", group: "PT| MIX") == "lang:de",
+      "channels: the name says it before the group")
+check(SportsChannelRegions.code(name: "4K: ZIGGO SPORT", group: "4K | SPORTS") == nil,
+      "channels: one that doesn't say")
+check(SportsChannelRegions.includes("UK", choice: "EN") && !SportsChannelRegions.includes("lang:pt", choice: "lang:de")
+      && !SportsChannelRegions.includes(nil, choice: "lang:de") && SportsChannelRegions.includes(nil, choice: ""),
+      "channels: a region chosen")
+check(SportsChannelRegions.choice(language: "de-DE") == "lang:de" && SportsChannelRegions.choice(language: "en-GB") == "EN",
+      "channels: the Apple TV's language as the region")
+check(SportsChannelRegions.copyKey("DE: DAZN 1 HD") == "de dazn 1" && SportsChannelRegions.copyKey("DE: DAZN 1 RAW (WEB 1080)") == "de dazn 1"
+      && SportsChannelRegions.copyKey("PT: DAZN 1 4K") == "pt dazn 1",
+      "channels: a channel's copies together, another country's apart")
+let clubs: [SportsTeamNaming.Name] = [
+    .init(full: "1. FC Köln", short: "Köln"), .init(full: "Fortuna Köln", short: "Fortuna Köln"),
+    .init(full: "Viktoria Köln", short: "Viktoria Köln"), .init(full: "FC Bayern München", short: "Bayern"),
+    .init(full: "VfB Stuttgart II", short: "Stuttgart II"), .init(full: "VfB Stuttgart", short: "Stuttgart"),
+    .init(full: "Eintracht Frankfurt", short: "Frankfurt"), .init(full: "FSV Frankfurt", short: "FSV"),
+]
+check(SportsTeamNaming.germanName(fullName: "FC Cologne", name: "Cologne", in: clubs)?.full == "1. FC Köln"
+      && SportsTeamNaming.germanName(fullName: "Bayern Munich", name: "Bayern", in: clubs)?.full == "FC Bayern München",
+      "names: German clubs as OpenLigaDB names them")
+check(SportsTeamNaming.germanName(fullName: "VfB Stuttgart", name: "Stuttgart", in: clubs)?.full == "VfB Stuttgart"
+      && SportsTeamNaming.germanName(fullName: "Eintracht Frankfurt", name: "Frankfurt", in: clubs)?.full == "Eintracht Frankfurt"
+      && SportsTeamNaming.germanName(fullName: "Inter Milan", name: "Inter", in: clubs) == nil,
+      "names: never the second team, the closest club, none for others")
+let olTeams = Data(#"[{"teamName":"FC Schalke 04","shortName":"S04"},{"teamName":"Hamburger SV","shortName":"HSV"}]"#.utf8)
+let parsedClubs = SportsTeamNaming.parseOpenLigaTeams(olTeams)
+check(parsedClubs.count == 2 && parsedClubs[0].short == nil && parsedClubs[1].short == "HSV",
+      "names: OpenLigaDB's clubs, codes with digits aren't names")
+check(SportsTeamNaming.short(found: .init(full: "1. FC Köln", short: nil), espnFull: "FC Cologne", espnShort: "Cologne") == "Köln"
+      && SportsTeamNaming.short(found: .init(full: "FC Bayern München", short: nil), espnFull: "Bayern Munich", espnShort: "Bayern") == "Bayern",
+      "names: a short name in the language")
+let wikidataLabels = Data(#"{"entities":{"Q1":{"labels":{"it":{"value":"Milano"}},"claims":{"P31":[{"mainsnak":{"datavalue":{"value":{"id":"Q515"}}}}]}},"Q2":{"labels":{"it":{"value":"FC Internazionale Milano"}},"claims":{"P31":[{"mainsnak":{"datavalue":{"value":{"id":"Q476028"}}}}],"P1813":[{"mainsnak":{"datavalue":{"value":{"text":"Inter","language":"it"}}}}]}}}}"#.utf8)
+let wikidataName = SportsTeamNaming.clubName(wikidataLabels, ids: ["Q1", "Q2"], language: "it")
+check(wikidataName?.full == "FC Internazionale Milano" && wikidataName?.short == "Inter",
+      "names: Wikidata's name of a club, never a town's")
+
+// Round 16: the bench in the order the players came on.
+let cameOn = ["83'", "45'", "90'+3'", "65'", "45'+2'"].sorted { SportsMoments.footballMinute($0) < SportsMoments.footballMinute($1) }
+check(cameOn == ["45'", "45'+2'", "65'", "83'", "90'+3'"] && SportsMoments.footballMinute("") == .infinity,
+      "line-ups: substitutions by minute, stoppage time after its minute")
+
+// Step 17g: a finished game's highlights from YouTube's search.
+check(SportsHighlights.seconds("8:42") == 522 && SportsHighlights.seconds("1:02:03") == 3723 && SportsHighlights.seconds("LIVE") == nil,
+      "highlights: lengths")
+check(SportsHighlights.age("vor 2 Stunden")?.ago == 7200 && SportsHighlights.age("2 hours ago")?.unit == 3600
+      && SportsHighlights.age("hace 1 día")?.ago == 86400 && SportsHighlights.age("il y a 3 jours")?.ago == 3 * 86400
+      && SportsHighlights.age("vor 6 Monaten")?.unit == 30 * 86400 && SportsHighlights.age("1 year ago")?.unit == 365 * 86400
+      && SportsHighlights.age("Streamed 2 hours ago") == nil && SportsHighlights.age("gestern") == nil,
+      "highlights: how long ago, in YouTube's languages; streams aren't")
+let titleScores = SportsHighlights.scores(in: "Magdeburg - Cottbus | 2:1 | 2. Bundesliga 2026-27, 20:30")
+check(titleScores.count == 1 && titleScores[0] == (2, 1), "highlights: the score in a title, not a season or a time")
+let ytFixture = Data(#"{"contents":{"sectionListRenderer":{"contents":[{"itemSectionRenderer":{"contents":[{"videoRenderer":{"videoId":"aaaaaaaaaaa","title":{"runs":[{"text":"1. FC Magdeburg – Energie Cottbus | 2. Bundesliga | sportstudio"}]},"ownerText":{"runs":[{"text":"sportstudio fußball"}]},"ownerBadges":[{"metadataBadgeRenderer":{"style":"BADGE_STYLE_TYPE_VERIFIED"}}],"lengthText":{"simpleText":"10:00"},"publishedTimeText":{"simpleText":"vor 1 Stunde"}}},{"videoRenderer":{"videoId":"bbbbbbbbbbb","title":{"runs":[{"text":"Magdeburg - Energie Cottbus | 2-1 | Highlights"}]},"ownerText":{"runs":[{"text":"Sponitor"}]},"ownerBadges":[{"metadataBadgeRenderer":{"style":"BADGE_STYLE_TYPE_VERIFIED"}}],"lengthText":{"simpleText":"2:55"},"publishedTimeText":{"simpleText":"vor 1 Stunde"}}},{"videoRenderer":{"videoId":"ccccccccccc","title":{"runs":[{"text":"FC Magdeburg - Energie Cottbus | 2:1 | Highlights"}]},"ownerText":{"runs":[{"text":"Fan Channel"}]},"lengthText":{"simpleText":"2:56"},"publishedTimeText":{"simpleText":"vor 1 Stunde"}}},{"videoRenderer":{"videoId":"ddddddddddd","title":{"runs":[{"text":"Magdeburg gegen Cottbus | Highlights"}]},"ownerText":{"runs":[{"text":"DAZN Fußball"}]},"ownerBadges":[{"metadataBadgeRenderer":{"style":"BADGE_STYLE_TYPE_VERIFIED"}}],"lengthText":{"simpleText":"6:07"},"publishedTimeText":{"simpleText":"vor 6 Monaten"}}},{"videoRenderer":{"videoId":"eeeeeeeeeee","title":{"runs":[{"text":"LIVE-WATCHPARTY Magdeburg - Cottbus"}]},"ownerText":{"runs":[{"text":"Watch Club"}]},"ownerBadges":[{"metadataBadgeRenderer":{"style":"BADGE_STYLE_TYPE_VERIFIED"}}]}},{"videoRenderer":{"videoId":"fffffffffff","title":{"runs":[{"text":"Magdeburg - Energie Cottbus 0-3 Highlights"}]},"ownerText":{"runs":[{"text":"Sky Sport"}]},"ownerBadges":[{"metadataBadgeRenderer":{"style":"BADGE_STYLE_TYPE_VERIFIED"}}],"lengthText":{"simpleText":"5:00"},"publishedTimeText":{"simpleText":"vor 2 Stunden"}}},{"videoRenderer":{"videoId":"ggggggggggg","title":{"runs":[{"text":"Magdeburg - Energie Cottbus | Highlights"}]},"ownerText":{"runs":[{"text":"Sky Sport Frauen-Bundesliga"}]},"ownerBadges":[{"metadataBadgeRenderer":{"style":"BADGE_STYLE_TYPE_VERIFIED"}}],"lengthText":{"simpleText":"5:04"},"publishedTimeText":{"simpleText":"vor 1 Stunde"}}},{"videoRenderer":{"videoId":"hhhhhhhhhhh","title":{"runs":[{"text":"Highlights gegen Cottbus | Magdeburg"}]},"ownerText":{"runs":[{"text":"1. FC Magdeburg"}]},"ownerBadges":[{"metadataBadgeRenderer":{"style":"BADGE_STYLE_TYPE_VERIFIED"}}],"lengthText":{"simpleText":"4:10"},"publishedTimeText":{"simpleText":"vor 2 Stunden"}}},{"videoRenderer":{"videoId":"iiiiiiiiiii","title":{"runs":[{"text":"Pressekonferenz nach Magdeburg - Cottbus"}]},"ownerText":{"runs":[{"text":"1. FC Magdeburg"}]},"ownerBadges":[{"metadataBadgeRenderer":{"style":"BADGE_STYLE_TYPE_VERIFIED"}}],"lengthText":{"simpleText":"16:10"},"publishedTimeText":{"simpleText":"vor 1 Stunde"}}},{"videoRenderer":{"videoId":"jjjjjjjjjjj","title":{"runs":[{"text":"Magdeburg - Energie Cottbus | ganze 2. Halbzeit"}]},"ownerText":{"runs":[{"text":"Sky Sport"}]},"ownerBadges":[{"metadataBadgeRenderer":{"style":"BADGE_STYLE_TYPE_VERIFIED"}}],"lengthText":{"simpleText":"25:00"},"publishedTimeText":{"simpleText":"vor 1 Stunde"}}},{"videoRenderer":{"videoId":"kkkkkkkkkkk","title":{"runs":[{"text":"Magdeburg - Energie Cottbus | Highlights"}]},"ownerText":{"runs":[{"text":"Sky Sport"}]},"ownerBadges":[{"metadataBadgeRenderer":{"style":"BADGE_STYLE_TYPE_VERIFIED"}}],"lengthText":{"simpleText":"5:00"},"publishedTimeText":{"simpleText":"Vor 1 Stunde gestreamt"}}}]}}]}}}"#.utf8)
+let ytFound = SportsHighlights.parse(ytFixture)
+check(ytFound.count == 11 && ytFound[0].verified && !ytFound[2].verified && ytFound[4].live && ytFound[0].age == "vor 1 Stunde",
+      "highlights: YouTube's search answer read")
+let ytNow = Date(timeIntervalSince1970: 1_800_000_000)
+let ytPicked = SportsHighlights.pick(
+    ytFound,
+    home: SportsHighlights.names(fullName: "1. FC Magdeburg", name: "Magdeburg", location: "Magdeburg", local: []),
+    away: SportsHighlights.names(fullName: "Energie Cottbus", name: "Energie Cottbus", location: "Cottbus", local: []),
+    start: ytNow.addingTimeInterval(-3 * 3600), score: (2, 1), women: false,
+    leagueWords: ["2. Bundesliga"], language: "de", now: ytNow)
+check(ytPicked.map(\.id) == ["aaaaaaaaaaa", "hhhhhhhhhhh"],
+      "highlights: verified, both clubs, after kick-off, right score, men's, 1-20 min; broadcaster, club; no re-upload then")
+check(SportsHighlights.query(home: "Freiburg", away: "Leipzig") == "Freiburg Leipzig Highlights"
+      && ytPicked.first?.length == "10:00", "highlights: the search, the length shown")
+
+// Step 17g, second round: broadcasters without YouTube's badge, reserve teams, re-uploads last.
+func ytItem(_ id: String, _ title: String, _ channel: String, verified: Bool = true, length: String = "5:30",
+            age: String = "vor 20 Stunden") -> SportsHighlights.Found {
+    SportsHighlights.Found(id: id, title: title, channel: channel, verified: verified, live: false, length: length, age: age)
+}
+let essen = SportsHighlights.names(fullName: "Rot-Weiss Essen", name: "RW Essen", location: "Essen", local: [])
+let hoffenheimII = SportsHighlights.names(fullName: "TSG 1899 Hoffenheim II", name: "Hoffenheim II", location: "Sinsheim", local: [])
+let reserveGame = SportsHighlights.pick([
+    ytItem("m1", "Rot-Weiss Essen - TSG Hoffenheim II | Highlights 3. Liga | MAGENTA SPORT", "MAGENTA SPORT"),
+    ytItem("m2", "Rot-Weiss Essen - TSG Hoffenheim II | Highlights mit Live-Kommentar | 3. Liga | MAGENTA SPORT",
+           "MAGENTA SPORT", length: "3:00"),
+    ytItem("s1", "Wieder zu Null! RWE überzeugend! | Rot-Weiss Essen - TSG Hoffenheim II | Highlights - 3. Liga",
+           "Sky Sport 3. Liga"),
+    ytItem("r1", "Rot-Weiss Essen - Hoffenheim II | 2:0 | Zusammenfassung | 3. Liga", "Sponitor"),
+], home: essen, away: hoffenheimII, start: ytNow.addingTimeInterval(-24 * 3600), score: (2, 0), women: false,
+   leagueWords: ["3. Liga"], language: "de", now: ytNow)
+check(reserveGame.map(\.id) == ["m1", "m2", "s1"],
+      "highlights: a reserve team's own game, \"Live-Kommentar\" is fine, broadcasters only")
+let firstTeam = SportsHighlights.pick([
+    ytItem("x1", "Eintracht Frankfurt - TSG Hoffenheim II | Highlights", "Sky Sport"),
+    ytItem("x2", "Eintracht Frankfurt - TSG Hoffenheim | Highlights", "Sky Sport Bundesliga", verified: false, length: "1:30"),
+    ytItem("x3", "Eintracht Frankfurt - Hoffenheim | 2:1 | Highlights", "CHEFON FF"),
+], home: SportsHighlights.names(fullName: "Eintracht Frankfurt", name: "Frankfurt", location: "Frankfurt", local: []),
+   away: SportsHighlights.names(fullName: "TSG Hoffenheim", name: "Hoffenheim", location: "Sinsheim", local: []),
+   start: ytNow.addingTimeInterval(-24 * 3600), score: (2, 1), women: false,
+   leagueWords: ["Bundesliga"], language: "de", now: ytNow)
+check(firstTeam.map(\.id) == ["x2"],
+      "highlights: never the reserves' for the first team; a broadcaster without the badge; no re-upload then")
+let onlyReuploads = SportsHighlights.pick([ytItem("y1", "Frankfurt - Hoffenheim | 2:1 | Highlights", "CHEFON FF")],
+    home: SportsHighlights.names(fullName: "Eintracht Frankfurt", name: "Frankfurt", location: "Frankfurt", local: []),
+    away: SportsHighlights.names(fullName: "TSG Hoffenheim", name: "Hoffenheim", location: "Sinsheim", local: []),
+    start: ytNow.addingTimeInterval(-24 * 3600), score: (2, 1), women: false,
+    leagueWords: ["Bundesliga"], language: "de", now: ytNow)
+check(onlyReuploads.map(\.id) == ["y1"] && onlyReuploads[0].rank == 2
+      && SportsHighlights.pick([ytItem("z1", "Frankfurt - Hoffenheim | Highlights", "Fan TV", verified: false)],
+                               home: essen, away: hoffenheimII, start: ytNow, score: nil, women: false,
+                               leagueWords: [], language: "de", now: ytNow).isEmpty,
+      "highlights: a re-upload when there's nothing else; never an unverified one that isn't a broadcaster")
+check(SportsHighlights.queries(home: "Köln", away: "Elversberg", league: "Bundesliga")
+        == ["Köln Elversberg Highlights", "Köln Elversberg Bundesliga Highlights"]
+      && SportsHighlights.queries(home: "A", away: "B", league: nil) == ["A B Highlights"]
+      && SportsHighlights.merge([[ytItem("a", "", ""), ytItem("b", "", "")], [ytItem("b", "", ""), ytItem("c", "", "")]])
+        .map(\.id) == ["a", "b", "c"],
+      "highlights: two searches, each video once")
+
+// Step 17i: ESPN's live ticker, newest first.
+let tickerJSON = Data(#"{"keyEvents":[{"id":"1"}],"commentary":[{"sequence":0,"time":{"displayValue":""},"text":"First Half begins."},{"sequence":1,"time":{"displayValue":"6'"},"text":"Corner, Freiburg. Conceded by Maxime Estève.","play":{"type":{"text":"Corner Awarded","type":"corner-awarded"},"team":{"displayName":"SC Freiburg"}}},{"sequence":3,"time":{"displayValue":"90'+3'"},"text":"Goal! Freiburg 2, RB Leipzig 2.","play":{"type":{"text":"Goal - Volley","type":"goal---volley"},"team":{"displayName":"RB Leipzig"}}},{"sequence":2,"time":{"displayValue":"55'"},"text":"Lukas Kübler (Freiburg) is shown the yellow card.","play":{"type":{"text":"Yellow Card","type":"yellow-card"},"team":{"displayName":"SC Freiburg"}}}]}"#.utf8)
+let ticker = SportsTicker.lines(tickerJSON, homeNames: ["SC Freiburg", "Freiburg"], awayNames: ["RB Leipzig", "Leipzig"])
+check(ticker.map(\.id) == [3, 2, 1, 0] && ticker[0].kind == .goal && ticker[0].home == false && ticker[0].minute == "90'+3'"
+      && ticker[1].isCard && ticker[1].home == true && ticker[2].kind == .corner && ticker[3].kind == .whistle
+      && ticker[3].home == nil && ticker[3].minute == "0'",
+      "ticker: newest first, what each line is, whose; the kick-off at 0'")
+check(SportsTicker.lines(Data(#"{"keyEvents":[{"id":"1"},{"id":"2"}],"commentary":[{"sequence":0,"text":"Goal!"},{"sequence":1,"text":"Goal!"}]}"#.utf8),
+                         homeNames: [], awayNames: []).isEmpty,
+      "ticker: none where ESPN only repeats the key events")
+check(SportsTicker.kind("penalty---scored", text: "") == .penaltyGoal && SportsTicker.kind("shot-hit-woodwork", text: "") == .woodwork
+      && SportsTicker.kind("own-goal", text: "") == .ownGoal && SportsTicker.kind("substitution", text: "") == .sub
+      && SportsTicker.kind("var---referee-decision-cancelled", text: "") == .video && SportsTicker.kind("", text: "Lineups are announced.") == .other,
+      "ticker: the kinds of line")
+
+// Round 17j: a foul and its free kick as one line; the shots told apart.
+let fouls = SportsTicker.lines(Data(#"{"keyEvents":[],"commentary":[{"sequence":110,"time":{"displayValue":"90'+5'"},"text":"Matthias Ginter (Freiburg) wins a free kick in the defensive half.","play":{"type":{"type":"foul"},"team":{"displayName":"RB Leipzig"}}},{"sequence":111,"time":{"displayValue":"90'+5'"},"text":"Foul by David Raum (RB Leipzig).","play":{"type":{"type":"foul"},"team":{"displayName":"RB Leipzig"}}},{"sequence":112,"time":{"displayValue":"90'+5'"},"text":"Attempt saved. Someone (Freiburg) right footed shot.","play":{"type":{"type":"shot-on-target"},"team":{"displayName":"SC Freiburg"}}}]}"#.utf8),
+                               homeNames: ["SC Freiburg"], awayNames: ["RB Leipzig"])
+check(fouls.count == 2 && fouls[1].kind == .foul && fouls[1].home == false
+      && fouls[1].text == "Foul by David Raum (RB Leipzig). Matthias Ginter (Freiburg) wins a free kick in the defensive half."
+      && fouls[0].kind == .shotSaved,
+      "ticker: a foul and its free kick are one line")
+check(SportsTicker.kind("shot-blocked", text: "") == .shotBlocked && SportsTicker.kind("shot-off-target", text: "") == .shot
+      && SportsTicker.kind("start-delay", text: "Delay in match because of an injury X.") == .injury
+      && SportsTicker.kind("end-delay", text: "Delay over.") == .other && SportsTicker.kind("kickoff", text: "") == .whistle,
+      "ticker: shots saved, blocked, off target; delays")
+
+// Round 17j: OpenLigaDB's names with the founding year.
+let hoffenheimOLDB = SportsHighlights.names(fullName: "TSG 1899 Hoffenheim II", name: "TSG 1899 Hoffenheim II", location: nil, local: [])
+let essenOLDB = SportsHighlights.names(fullName: "Rot-Weiss Essen", name: "Rot-Weiss Essen", location: nil, local: [])
+check(hoffenheimOLDB.strong.contains("tsg hoffenheim ii") && hoffenheimOLDB.strong.contains("hoffenheim ii")
+      && !SportsGuideMatch.names(fullName: "SC Paderborn 07", name: "Paderborn 07", location: nil, football: true).strong.contains("paderborn"),
+      "names: without the founding year, two digits kept")
+check(SportsHighlights.pick([
+    ytItem("m1", "Rot-Weiss Essen - TSG Hoffenheim II | Highlights 3. Liga | MAGENTA SPORT", "MAGENTA SPORT"),
+], home: essenOLDB, away: hoffenheimOLDB, start: ytNow.addingTimeInterval(-24 * 3600), score: (2, 0), women: false,
+   leagueWords: ["3. Liga"], language: "de", now: ytNow).map(\.id) == ["m1"],
+      "highlights: OpenLigaDB's \"TSG 1899 Hoffenheim II\" found as \"TSG Hoffenheim II\"")
+
+// Round 17j: the live table.
+func tableRow(_ id: String, _ pos: Int, p: Int, w: Int, d: Int, l: Int, goals: String, gd: String, pts: Int,
+              zone: SportsStandingsZone? = nil) -> SportsStandingsRow {
+    SportsStandingsRow(id: id, name: id, shortName: id, logo: nil, pos: pos,
+                       values: ["gamesPlayed": "\(p)", "wins": "\(w)", "ties": "\(d)", "losses": "\(l)",
+                                "goals": goals, "pointDifferential": gd, "points": "\(pts)"], zone: zone)
+}
+let cl = SportsStandingsZone(label: "Champions League", color: 0xFF2E7D32)
+let tableBefore = SportsStandings(leagueId: "ger.1", kind: .table, columns: SportsStandings.tableColumns, groups: [
+    SportsStandingsGroup(name: "Bundesliga", rows: [
+        tableRow("bvb", 1, p: 10, w: 7, d: 3, l: 0, goals: "17:7", gd: "+10", pts: 24, zone: cl),
+        tableRow("fcb", 2, p: 11, w: 6, d: 5, l: 0, goals: "30:10", gd: "+20", pts: 23, zone: cl),
+        tableRow("b04", 3, p: 10, w: 6, d: 2, l: 2, goals: "24:11", gd: "+13", pts: 20),
+        tableRow("svw", 4, p: 10, w: 5, d: 3, l: 2, goals: "15:10", gd: "+5", pts: 18),
+    ]),
+])
+let liveResult = SportsLiveTable.apply(tableBefore, games: [
+    SportsLiveTable.Game(id: "g1", home: "bvb", away: "b04", homeGoals: 1, awayGoals: 0),
+    SportsLiveTable.Game(id: "g2", home: "svw", away: "xyz", homeGoals: 3, awayGoals: 0),
+])
+let liveRows = liveResult?.standings.groups.first?.rows ?? []
+check(liveRows.map(\.id) == ["bvb", "fcb", "b04", "svw"] && liveRows[0].values["points"] == "27"
+      && liveRows[0].values["gamesPlayed"] == "11" && liveRows[0].values["goals"] == "18:7"
+      && liveRows[0].values["pointDifferential"] == "+11" && liveRows[2].values["losses"] == "3"
+      && liveRows[2].values["pointDifferential"] == "+12" && liveRows[3].values["points"] == "18",
+      "live table: the score counted (a game against a team not in the table is left out)")
+check(liveResult?.chips["bvb"]?.outcome == 1 && liveResult?.chips["b04"]?.outcome == -1 && liveResult?.chips["fcb"] == nil
+      && liveResult?.moves["bvb"] == 0,
+      "live table: each side's game and how it goes")
+let swapped = SportsLiveTable.apply(tableBefore, games: [SportsLiveTable.Game(id: "g3", home: "b04", away: "fcb", homeGoals: 4, awayGoals: 0)])
+let swappedRows = swapped?.standings.groups.first?.rows ?? []
+check(swappedRows.map(\.id) == ["bvb", "b04", "fcb", "svw"] && swapped?.moves["b04"] == 1 && swapped?.moves["fcb"] == -1
+      && swappedRows[1].zone == cl && swappedRows[2].zone == nil && swappedRows[1].pos == 2,
+      "live table: sorted by points, then goal difference; the zones stay with the places")
+check(SportsLiveTable.apply(tableBefore, games: []) == nil
+      && SportsLiveTable.apply(tableBefore, games: [SportsLiveTable.Game(id: "g4", home: "a", away: "b", homeGoals: 1, awayGoals: 1)]) == nil,
+      "live table: none without a game in it")
+
+// Round 17j: a player's photo cut round the face.
+let portrait = SportsFaceFrame.square(width: 300, height: 400, face: (x: 120, y: 60, width: 50, height: 60))
+check(portrait == SportsFaceFrame.Square(x: 67, y: 27, side: 156)
+      && SportsFaceFrame.square(width: 400, height: 300, face: nil) == SportsFaceFrame.Square(x: 50, y: 0, side: 300)
+      && SportsFaceFrame.square(width: 300, height: 400, face: (x: 280, y: 380, width: 20, height: 20))
+        == SportsFaceFrame.Square(x: 248, y: 348, side: 52),
+      "face: a square round the face, kept inside; the top middle without one")
+
+// Round 17j, second part: the end as one line, lines taken apart.
+let ending = SportsTicker.lines(Data(#"{"keyEvents":[],"commentary":[{"sequence":0,"time":{"displayValue":""},"text":"Lineups are announced and players are warming up."},{"sequence":112,"time":{"displayValue":"90'+5'"},"text":"Second Half ends, Freiburg 2, RB Leipzig 2.","play":{"type":{"type":"end-regular-time"}}},{"sequence":113,"time":{"displayValue":""},"text":"Match ends, Freiburg 2, RB Leipzig 2."}]}"#.utf8),
+                                homeNames: [], awayNames: [])
+check(ending.count == 2 && ending[0].minute == "90'+5'" && ending[0].text.hasPrefix("Match ends")
+      && ending[0].info.headline == "FULL TIME" && ending[0].info.score == "2–2" && ending[1].minute.isEmpty,
+      "ticker: Match ends with the final whistle's minute, one line; line-ups without a minute")
+let goalInfo = SportsTicker.describe("Goal! Borussia Dortmund 1, Bayer 04 Leverkusen 2. Equi Fernández (Bayer 04 Leverkusen) header from very close range to the bottom left corner. Assisted by Alejandro Grimaldo with a cross.", kind: .goal)
+check(goalInfo.headline == "GOAL" && goalInfo.score == "1–2" && goalInfo.who == "Equi Fernández"
+      && goalInfo.team == "Bayer 04 Leverkusen"
+      && goalInfo.detail == "Header from very close range to the bottom left corner · Assist: Alejandro Grimaldo with a cross",
+      "ticker: a goal taken apart (score, scorer, how, assist)")
+let subInfo = SportsTicker.describe("Substitution, RB Leipzig. Ridle Baku replaces Benjamin Henrichs because of an injury.", kind: .sub)
+let blockInfo = SportsTicker.describe("Attempt blocked. Derry Scherhant (Freiburg) right footed shot from the left side of the box is blocked. Assisted by Cyriaque Irié.", kind: .shotBlocked)
+let foulInfo = SportsTicker.describe("Foul by David Raum (RB Leipzig). Matthias Ginter (Freiburg) wins a free kick in the defensive half.", kind: .foul)
+check(subInfo.playerIn == "Ridle Baku" && subInfo.playerOut == "Benjamin Henrichs" && subInfo.team == "RB Leipzig"
+      && subInfo.detail == "Injury"
+      && blockInfo.headline == "SHOT BLOCKED" && blockInfo.who == "Derry Scherhant"
+      && blockInfo.detail == "Right footed shot from the left side of the box is blocked · Assist: Cyriaque Irié"
+      && foulInfo.who == "David Raum" && foulInfo.detail == "Free kick: Matthias Ginter · In the defensive half",
+      "ticker: a substitution, a blocked shot, a foul taken apart")
+let cornerInfo = SportsTicker.describe("Corner, Freiburg. Conceded by Maxime Estève.", kind: .corner)
+let offsideInfo = SportsTicker.describe("Offside, Freiburg. Lucas Höler tries a through ball, but Keisuke Goto is caught offside.", kind: .offside)
+let addedInfo = SportsTicker.describe("Fourth official has announced 4 minutes of added time.", kind: .other)
+let cardInfo = SportsTicker.describe("Neil El Aynaoui (RB Leipzig) is shown the yellow card for a bad foul.", kind: .yellow)
+let oddInfo = SportsTicker.describe("Something new happens.", kind: .other)
+check(cornerInfo.team == "Freiburg" && cornerInfo.detail == "Conceded by Maxime Estève"
+      && offsideInfo.who == "Keisuke Goto" && offsideInfo.detail == "Through ball: Lucas Höler"
+      && addedInfo.headline == "ADDED TIME" && addedInfo.score == "+4"
+      && cardInfo.who == "Neil El Aynaoui" && cardInfo.detail == "For a bad foul"
+      && oddInfo.headline.isEmpty && oddInfo.detail == "Something new happens",
+      "ticker: corner, offside, added time, a card; unknown words kept")
+
+// Round 18: motorsport (OpenF1, Jolpica, MotoGP's results API).
+let f1Sessions = SportsRacing.openF1Sessions(Data(#"[{"session_key":11421,"session_name":"Practice 1","date_start":"2026-11-27T13:30:00+00:00"},{"session_key":11424,"session_name":"Qualifying","date_start":"2026-11-28T18:00:00+00:00"},{"session_key":11428,"session_name":"Race","date_start":"2026-11-29T16:00:00+00:00"},{"session_key":11500,"session_name":"Race","date_start":"2026-12-06T13:00:00+00:00"}]"#.utf8),
+                                             from: SportsRacing.date("2026-11-27T13:30:00Z")!, to: SportsRacing.date("2026-11-29T16:00:00Z")!)
+check(f1Sessions.map(\.key) == [11421, 11424, 11428] && f1Sessions.map(\.session.name) == ["FP1", "Qualifying", "Race"]
+      && f1Sessions.map(\.session.kind) == [.practice, .qualifying, .race],
+      "racing: OpenF1's sessions of the weekend, named and kinded")
+let f1Drivers = Data(#"[{"driver_number":12,"first_name":"Kimi","last_name":"Antonelli","team_name":"Mercedes","team_colour":"27F4D2"},{"driver_number":63,"first_name":"George","last_name":"Russell","team_name":"Mercedes","team_colour":"27F4D2"},{"driver_number":14,"first_name":"Fernando","last_name":"Alonso","team_name":"Aston Martin","team_colour":"229971"}]"#.utf8)
+let f1Race = SportsRacing.openF1Results(Data(#"[{"position":null,"driver_number":14,"number_of_laps":34,"points":0.0,"dnf":true,"dns":false,"dsq":false,"gap_to_leader":null,"duration":null},{"position":2,"driver_number":63,"number_of_laps":57,"points":18.0,"dnf":false,"dns":false,"dsq":false,"gap_to_leader":31.476,"duration":5069.685},{"position":1,"driver_number":12,"number_of_laps":57,"points":25.0,"dnf":false,"dns":false,"dsq":false,"gap_to_leader":0,"duration":5038.209}]"#.utf8),
+                                        drivers: f1Drivers, kind: .race)
+check(f1Race.map(\.name) == ["Kimi Antonelli", "George Russell", "Fernando Alonso"] && f1Race[0].value == "1:23:58.209"
+      && f1Race[1].value == "+31.476" && f1Race[0].points == "25" && f1Race[0].teamColor == 0xFF27F4D2
+      && f1Race[2].status == "DNF" && f1Race[2].position == nil && f1Race[2].value == nil,
+      "racing: a race's result (time, gap, points, team colour, out last)")
+let f1Quali = SportsRacing.openF1Results(Data(#"[{"position":1,"driver_number":63,"duration":[82.557,82.079,81.695],"gap_to_leader":[0.0,0.0,0.0]},{"position":2,"driver_number":12,"duration":[82.708,82.373,81.823],"gap_to_leader":[0.151,0.294,0.128]}]"#.utf8),
+                                         drivers: f1Drivers, kind: .qualifying)
+check(f1Quali.map(\.value) == ["1:21.695", "+0.128"], "racing: qualifying's last round (best lap, gap)")
+let jolpica = SportsRacing.jolpicaStandings(leagueId: "racing/f1",
+    drivers: Data(#"{"MRData":{"StandingsTable":{"StandingsLists":[{"DriverStandings":[{"position":"1","points":"427","wins":"10","Driver":{"driverId":"antonelli","givenName":"Andrea Kimi","familyName":"Antonelli"},"Constructors":[{"name":"Mercedes"}]}]}]}}}"#.utf8),
+    teams: Data(#"{"MRData":{"StandingsTable":{"StandingsLists":[{"ConstructorStandings":[{"position":"1","points":"709","wins":"13","Constructor":{"constructorId":"mercedes","name":"Mercedes"}}]}]}}}"#.utf8))
+check(jolpica?.groups.map(\.name) == ["Drivers", "Constructors"] && jolpica?.groups[0].rows[0].name == "Andrea Kimi Antonelli"
+      && jolpica?.groups[0].rows[0].values["points"] == "427" && jolpica?.groups[1].rows[0].values["wins"] == "13"
+      && jolpica?.kind == .racing,
+      "racing: Jolpica's championships (drivers, constructors)")
+let motoEvents = SportsRacing.motoGPEvents(Data(#"[{"id":"t1","test":true,"name":"VALENCIA TEST","date_start":"2026-12-01","date_end":"2026-12-01","status":"NOT-STARTED","circuit":{"name":"Ricardo Tormo"}},{"id":"e1","test":false,"name":"GRAND PRIX OF VALENCIA","sponsored_name":"MOTUL GRAND PRIX OF VALENCIA","date_start":"2026-11-27","date_end":"2026-11-29","status":"FINISHED","circuit":{"name":"Circuit Ricardo Tormo","place":"Cheste"}}]"#.utf8),
+                                           leagueId: "guide/motogp")
+check(motoEvents.count == 1 && motoEvents[0].title == "Motul Grand Prix of Valencia" && !motoEvents[0].hasTime
+      && motoEvents[0].state == .post && motoEvents[0].venue == "Circuit Ricardo Tormo" && motoEvents[0].espnId == "e1",
+      "racing: MotoGP's weekends (tests left out), named, several days")
+let motoSessions = SportsRacing.motoGPSessions(Data(#"[{"id":"r","type":"RAC","date":"2026-11-29T14:00:00+00:00"},{"id":"w","type":"WUP","date":"2026-11-29T09:40:00+00:00"},{"id":"q2","type":"Q","number":2,"date":"2026-11-28T11:15:00+00:00"},{"id":"f1","type":"FP","number":1,"date":"2026-11-27T10:45:00+00:00"},{"id":"s","type":"SPR","date":"2026-11-28T15:25:00+00:00"}]"#.utf8))
+check(motoSessions.map(\.name) == ["FP1", "Q2", "Sprint", "Race"], "racing: MotoGP's sessions in order, warm-up left out")
+let motoRace = SportsRacing.motoGPClassification(Data(#"{"classification":[{"position":1,"rider":{"full_name":"Raul Fernandez","number":25,"country":{"iso":"ES"}},"team":{"name":"Trackhouse"},"gap":{"first":"0.000","lap":"0"},"time":"40:46.900","points":25,"status":"INSTND","total_laps":27},{"position":2,"rider":{"full_name":"Marc Marquez","number":93,"country":{"iso":"ES"}},"team":{"name":"Ducati"},"gap":{"first":"10.309","lap":"0"},"points":20,"status":"INSTND"},{"position":null,"rider":{"full_name":"Someone","number":1,"country":{"iso":"IT"}},"gap":{"first":"","lap":""},"status":"OUTSTND"}]}"#.utf8),
+                                                  kind: .race)
+check(motoRace.map(\.value) == ["40:46.900", "+10.309", nil] && motoRace[0].flag == "🇪🇸" && motoRace[2].status == "DNF"
+      && motoRace[1].points == "20" && motoRace[0].number == "25",
+      "racing: MotoGP's result (time, gap, flag, out)")
+check(SportsRacing.titleCase("QATAR AIRWAYS GRAND PRIX OF QATAR") == "Qatar Airways Grand Prix of Qatar"
+      && SportsRacing.lapTime(81.695) == "1:21.695" && SportsRacing.raceTime(2446.9) == "40:46.900",
+      "racing: names and times")
+
 print("\(passed) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)

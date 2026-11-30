@@ -38,6 +38,9 @@ final class LiveTVPlayer: ObservableObject {
                 hideBar()
                 overlay.close()
                 if oldValue {
+                    // Ended another way than Menu (an error, Multiview):
+                    // Live TV's own from now on.
+                    LiveTVWatch.shared.forgetBack()
                     LiveTVFocusLinks.guideWillReturn?()
                     // Without a preview window nothing would show the
                     // picture: back in the guide, playback ends.
@@ -711,7 +714,10 @@ struct LiveTVFullscreenHost: View {
         ZStack {
             // The picture is below, in LiveTVVideoHost.
             LiveTVPlayerStatus(player: player)
-            LiveTVFullscreenControls(player: player, overlay: player.overlay, onExit: { player.isFullscreen = false })
+            // Menu: back where it was started from, else Live TV's guide.
+            LiveTVFullscreenControls(player: player, overlay: player.overlay, onExit: {
+                if !LiveTVWatch.shared.goBack() { player.isFullscreen = false }
+            })
             LiveTVPlayerBar(player: player)
                 .allowsHitTesting(false)
             LiveTVOverlayView(overlay: player.overlay, player: player)

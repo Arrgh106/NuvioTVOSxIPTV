@@ -121,6 +121,13 @@ final class LiveTVGuide: ObservableObject {
         guideID(streamID: channel.streamID, fallback: channel.epgChannelID)
     }
 
+    /// Every stream's guide channel key from the import (Sports works out
+    /// its channels away from the screen with it; `guideID` for the rest).
+    func guideLinks() -> [Int: String] {
+        _ = reader()
+        return links
+    }
+
     // MARK: Refresh
 
     /// Starts a background refresh when the stored guide is missing, older
