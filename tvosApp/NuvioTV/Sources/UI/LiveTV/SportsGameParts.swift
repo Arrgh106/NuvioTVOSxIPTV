@@ -90,13 +90,18 @@ struct SportsTimeline: View {
     }
 }
 
-private struct SportsPeriodHeader: View {
+/// A box's section title, the same for the timeline's halves and the
+/// ticker (so the two boxes line up): a line, the title (the live dot
+/// before it), the score, a line.
+struct SportsPeriodHeader: View {
     let title: String
     let score: String?
+    var live = false
 
     var body: some View {
         HStack(spacing: 14) {
             Rectangle().fill(Color.white.opacity(0.18)).frame(height: 1)
+            if live { SportsLiveDot() }
             Text(title.uppercased()).font(.system(size: 16, weight: .heavy)).foregroundColor(.white.opacity(0.6)).fixedSize()
             if let score {
                 Text(score).font(.system(size: 16, weight: .heavy)).monospacedDigit()
@@ -222,20 +227,13 @@ struct SportsTickerView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 10) {
-                if event.state == .live {
-                    SportsLiveDot()
-                }
-                Text(event.state == .live ? L10n.string("livetv_sports_ticker_live", fallback: "Live Ticker")
-                                          : L10n.string("livetv_sports_ticker", fallback: "Ticker"))
-                    .textCase(.uppercase)
-                    .font(.system(size: 18, weight: .heavy))
-                    .foregroundColor(.white.opacity(0.7))
-                Rectangle().fill(Color.white.opacity(0.25)).frame(height: 1)
-            }
-            .padding(.horizontal, 22)
-            .padding(.top, 18)
-            .padding(.bottom, 4)
+            // As the timeline's first half title: 18 + 12 from the top, 10
+            // from the sides (its list's padding and the title's own).
+            SportsPeriodHeader(title: event.state == .live ? L10n.string("livetv_sports_ticker_live", fallback: "Live Ticker")
+                                                           : L10n.string("livetv_sports_ticker", fallback: "Ticker"),
+                               score: nil, live: event.state == .live)
+                .padding(.horizontal, 10)
+                .padding(.top, 18)
             ScrollView(.vertical, showsIndicators: false) {
                 LazyVStack(spacing: 4) {
                     ForEach(lines) { line in
@@ -243,8 +241,9 @@ struct SportsTickerView: View {
                             .transition(.move(edge: .top).combined(with: .opacity))
                     }
                 }
-                .padding(.vertical, 8)
-                .padding(.horizontal, 8)
+                .padding(.top, 6)
+                .padding(.bottom, 8)
+                .padding(.horizontal, 10)
                 .animation(.easeOut(duration: 0.35), value: lines.first?.id)
             }
         }
@@ -1034,6 +1033,9 @@ struct SportsHighlightCard: View {
     let video: SportsHighlights.Video
     var opening = false
     var unplayable = false
+    /// The page's focus (back from the player: this card).
+    var focus: FocusState<String?>.Binding? = nil
+    var focusID = ""
     let action: () -> Void
     @FocusState private var focused: Bool
 
@@ -1088,6 +1090,7 @@ struct SportsHighlightCard: View {
         }
         .buttonStyle(PosterCardButtonStyle())
         .focused($focused)
+        .modifier(ExternalFocusBinding(binding: focus, id: focusID))
         .focusEffectDisabledIfAvailable()
     }
 

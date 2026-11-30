@@ -35,6 +35,8 @@ struct SportsGamePage: View {
     /// The tabs got focus once (they come with the summary, after the
     /// system has placed focus: it would land on the timeline).
     @State private var tabsFocused = false
+    /// Back from a highlight: its card takes focus once it's there.
+    @State private var pendingFocus: String?
     @Namespace private var focusSpace
 
     enum Tab: String, CaseIterable, Identifiable {
@@ -93,13 +95,20 @@ struct SportsGamePage: View {
             Self.returning = nil
             tabsFocused = true
             tab = back.tab
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { pageFocus = Self.watchFocus }
+            if let video = back.focus {
+                // The highlight just watched (its card comes with the page).
+                pendingFocus = video
+            } else {
+                // Watch; gone (the game is over): the open tab's pill, as
+                // the pills prefer.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { pageFocus = Self.watchFocus }
+            }
         }
         .task(id: eventID) { await keepFresh() }
     }
 
     /// The page left to watch the game (opened again on Menu).
-    @MainActor private static var returning: (eventID: String, tab: Tab)?
+    @MainActor private static var returning: (eventID: String, tab: Tab, focus: String?)?
     private static let watchFocus = "watch"
 
     /// The summary now, then every 30 s while the game is on (or about to
@@ -251,7 +260,8 @@ struct SportsGamePage: View {
                         SportsChip(title: item.title, selected: tab == item, focus: $pageFocus, focusID: "tab." + item.rawValue) {
                             tab = item
                         }
-                        .prefersDefaultFocus(item == list.first, in: focusSpace)
+                        // The open tab's pill (Overview when the page opens).
+                        .prefersDefaultFocus(item == (list.contains(tab) ? tab : list[0]), in: focusSpace)
                     }
                 }
                 .focusSection()
@@ -336,7 +346,7 @@ struct SportsGamePage: View {
 
     private func watch(_ channelID: Int, all: [Int]) {
         choosingChannel = false
-        Self.returning = (eventID, tab)
+        Self.returning = (eventID, tab, nil)
         let game = eventID
         dismiss()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
@@ -369,7 +379,7 @@ struct SportsGamePage: View {
         case .overview: overview(event, league: league, extras: extras)
         case .highlights: highlightsList(event)
         case .stats: stats(event, league: league, extras: extras)
-        case .leaders: leaders(event, extras: extras)
+        case .leaders: leaders(event, league: league, extras: extras)
         case .lineups: SportsLineupView(lineups: extras.lineups, event: event, league: league, height: height)
         case .table: table(event, league: league, extras: extras)
         case .info: info(event, extras: extras)
@@ -400,8 +410,14 @@ struct SportsGamePage: View {
                 LazyHStack(alignment: .top, spacing: 36) {
                     ForEach(videos) { video in
                         SportsHighlightCard(video: video, opening: openingVideo == video.id,
-                                            unplayable: highlights.unplayable.contains(video.id)) {
+                                            unplayable: highlights.unplayable.contains(video.id),
+                                            focus: $pageFocus, focusID: "video." + video.id) {
                             play(video)
+                        }
+                        .onAppear {
+                            guard pendingFocus == "video." + video.id else { return }
+                            pendingFocus = nil
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { pageFocus = "video." + video.id }
                         }
                     }
                 }
@@ -426,7 +442,7 @@ struct SportsGamePage: View {
                 highlights.markUnplayable(video.id)
                 return
             }
-            Self.returning = (eventID, .highlights)
+            Self.returning = (eventID, .highlights, "video." + video.id)
             // A video of fixed length, as a film's trailer ("sports" would
             // make the player treat it as live: no seeking).
             let meta = NuvioMeta(id: "sports:highlight:\(video.id)", name: video.title, logoUrl: nil, type: "movie")
@@ -581,47 +597,86 @@ struct SportsGamePage: View {
         .frame(maxWidth: 1000)
     }
 
-    /// The leaders, each team's in turn, with their pictures; the right
-    /// column mirrored (picture outside, the number towards the middle), so
-    /// each number stands by its own player, the two face each other.
-    private func leaders(_ event: SportsEvent, extras: SportsGameExtras) -> some View {
-        LazyVGrid(columns: [GridItem(.flexible(), spacing: 30), GridItem(.flexible(), spacing: 30)], alignment: .leading, spacing: 18) {
-            ForEach(Array(extras.performers.prefix(10).enumerated()), id: \.offset) { offset, person in
-                let home = person.teamId == event.home?.team.id
-                let team = (home ? event.home : event.away)?.team
-                let right = offset % 2 == 1
-                let photo = SportsPlayerPhoto(
-                    leader: SportsTeamLeader(category: person.category, name: person.name, value: person.line, headshot: person.photo),
-                    color: teamColor(event, home: home),
-                    fill: (home ? event.home : event.away)?.team.color ?? (home ? 0xFF3A6EA5 : 0xFFB5523B),
-                    altColor: (home ? event.home : event.away)?.team.altColor,
-                    team: team.map { $0.fullName.isEmpty ? $0.name : $0.fullName }, size: 70)
-                    .overlay(Circle().strokeBorder(teamColor(event, home: home), lineWidth: 3))
-                let texts = VStack(alignment: right ? .trailing : .leading, spacing: 3) {
-                    Text(person.category).font(.system(size: 16, weight: .bold)).foregroundColor(.white.opacity(0.55))
-                    Text([person.name, person.position].compactMap { $0 }.joined(separator: " · "))
-                        .font(.system(size: 21, weight: .bold)).lineLimit(1)
-                }
-                let value = Text(person.line)
-                    .font(.system(size: person.line.count > 6 ? 19 : 28, weight: .heavy))
-                    .monospacedDigit()
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                HStack(spacing: 16) {
-                    if right {
-                        value
-                        Spacer(minLength: 10)
-                        texts
-                        photo
-                    } else {
-                        photo
-                        texts
-                        Spacer(minLength: 10)
-                        value
-                    }
+    /// The leaders a line per category, as Stats: the left team's player
+    /// on the left, the right team's on the right (by their team, never by
+    /// ESPN's order: a category one team lacks stays empty on its side),
+    /// the category in the middle between the two numbers, the higher one
+    /// bold.
+    private func leaders(_ event: SportsEvent, league: League, extras: SportsGameExtras) -> some View {
+        let first = league.sport.homeFirst
+        let leftSide = first ? event.home : event.away
+        let rightSide = first ? event.away : event.home
+        var categories: [String] = []
+        for person in extras.performers where !categories.contains(person.category) { categories.append(person.category) }
+        return VStack(spacing: 16) {
+            ForEach(Array(categories.prefix(8)), id: \.self) { category in
+                let left = extras.performers.first { $0.category == category && $0.teamId == leftSide?.team.id }
+                let right = extras.performers.first { $0.category == category && $0.teamId == rightSide?.team.id }
+                HStack(spacing: 18) {
+                    leader(left, event: event, side: leftSide, home: first, onRight: false)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    leaderValue(left, other: right)
+                        .frame(width: 100, alignment: .trailing)
+                    Text(category.uppercased())
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundColor(.white.opacity(0.55))
+                        .multilineTextAlignment(.center)
+                        .lineLimit(2)
+                        .frame(width: 250)
+                    leaderValue(right, other: left)
+                        .frame(width: 100, alignment: .leading)
+                    leader(right, event: event, side: rightSide, home: !first, onRight: true)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
                 }
             }
         }
+        .frame(maxWidth: 1400)
+    }
+
+    /// A side's player: the picture outside, the name and position inside.
+    @ViewBuilder
+    private func leader(_ person: SportsPerformer?, event: SportsEvent, side: SportsSide?, home: Bool, onRight: Bool) -> some View {
+        if let person {
+            let photo = SportsPlayerPhoto(
+                leader: SportsTeamLeader(category: person.category, name: person.name, value: person.line, headshot: person.photo),
+                color: teamColor(event, home: home),
+                fill: side?.team.color ?? (home ? 0xFF3A6EA5 : 0xFFB5523B),
+                altColor: side?.team.altColor,
+                team: side.map { $0.team.fullName.isEmpty ? $0.team.name : $0.team.fullName }, size: 64)
+                .overlay(Circle().strokeBorder(teamColor(event, home: home), lineWidth: 3))
+            let name = VStack(alignment: onRight ? .trailing : .leading, spacing: 2) {
+                Text(person.name).font(.system(size: 21, weight: .bold)).lineLimit(1)
+                if let position = person.position {
+                    Text(position).font(.system(size: 16, weight: .semibold)).foregroundColor(.white.opacity(0.5))
+                }
+            }
+            HStack(spacing: 14) {
+                if onRight {
+                    name
+                    photo
+                } else {
+                    photo
+                    name
+                }
+            }
+        } else {
+            Color.clear.frame(height: 64)
+        }
+    }
+
+    /// A number, bold when it's the higher of the two.
+    private func leaderValue(_ person: SportsPerformer?, other: SportsPerformer?) -> some View {
+        let value = person?.line ?? ""
+        let mine = Double(value.filter { $0.isNumber || $0 == "." })
+        let theirs = Double((other?.line ?? "").filter { $0.isNumber || $0 == "." })
+        let higher = mine != nil && theirs != nil && mine! > theirs!
+        let lower = mine != nil && theirs != nil && mine! < theirs!
+        return Text(value)
+            .font(.system(size: value.count > 6 ? 19 : 28, weight: higher ? .heavy : .semibold))
+            .monospacedDigit()
+            .foregroundColor(.white.opacity(lower ? 0.6 : 1))
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
     }
 
     /// The league's table as on the Tables page (the game's groups, its

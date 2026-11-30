@@ -176,9 +176,16 @@ struct SportsTablesView: View {
                 .onChange(of: chipFocus) { _, id in if let id { withAnimation { proxy.scrollTo(id, anchor: .center) } } }
                 // On a league: how to move it.
                 .overlay(alignment: .topTrailing) {
-                    SportsMoveTip(shown: chipFocus != nil && movingID == nil)
+                    SportsMoveTip(chip: movingID == nil ? chipFocus : nil)
                         .padding(.trailing, 60)
                         .offset(y: -10)
+                }
+                // Into the leagues from above or below: the chosen one (the
+                // first in your order when the page opens), not the one the
+                // system finds right below Tables.
+                .onChange(of: chipFocus) { old, new in
+                    guard old == nil, let new, let chosen = league?.id, new != chosen else { return }
+                    DispatchQueue.main.async { chipFocus = chosen }
                 }
             }
             .focusSection()

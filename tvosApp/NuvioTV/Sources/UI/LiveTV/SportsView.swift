@@ -31,6 +31,13 @@ struct SportsView: View {
     /// Menu goes one level up: from the games to the day, from the day (or
     /// a page) to the page's chip on top, from there out of Sports.
     @FocusState private var chipFocus: String?
+    /// The game in focus (round 17j: down from the day lands on the first).
+    @FocusState private var gameFocus: String?
+    /// Where focus was last: "chips" (on top), "days", "games". Up and
+    /// down land on what's chosen in the next row, not on what the system
+    /// finds right above or below (Tomorrow under All Events, Wed 2 over a
+    /// game).
+    @State private var lastArea: String?
     /// The focused games' summaries (their goals for the panel).
     @State private var panelExtras: [String: SportsGameExtras] = [:]
     /// Redrawn every 30 s (clocks, time bars, Today).
@@ -167,6 +174,48 @@ struct SportsView: View {
         }
         .onReceive(Timer.publish(every: 30, on: .main, in: .common).autoconnect()) { tick = $0; matcher.refresh() }
         .onChange(of: store.boards.count) { _, _ in matcher.refresh() }
+        .onChange(of: chipFocus) { old, new in routeChips(from: old, to: new) }
+        .onChange(of: gameFocus) { old, new in routeGames(from: old, to: new) }
+    }
+
+    // MARK: Up and down (round 17j)
+
+    /// Into the days (from the chips or the games): the chosen day. Into
+    /// the chips from below (or from outside: the side menu, a page's
+    /// content): the chosen page's or sport's chip. Along a row: as it goes.
+    private func routeChips(from old: String?, to new: String?) {
+        guard let new else { return }
+        let fromDays = old?.hasPrefix("day.") == true
+        if new.hasPrefix("day.") {
+            let chosen = "day.\(store.dayOffset)"
+            if !fromDays, new != chosen { DispatchQueue.main.async { chipFocus = chosen } }
+            lastArea = "days"
+        } else {
+            if (fromDays || old == nil), new.hasPrefix("page.") || new.hasPrefix("sport."), new != pageChipID {
+                let chosen = pageChipID
+                DispatchQueue.main.async { chipFocus = chosen }
+            }
+            lastArea = "chips"
+        }
+    }
+
+    /// Down from the days: the first game of the day, not the one below.
+    private func routeGames(from old: String?, to new: String?) {
+        guard let new else { return }
+        if old == nil, lastArea == "days", let first = shown.first?.events.first?.id, new != first {
+            DispatchQueue.main.async { gameFocus = first }
+        }
+        lastArea = "games"
+    }
+
+    /// Another page or sport: the day back to Today.
+    private func switchTo(_ change: () -> Void) {
+        let before = pageChipID
+        change()
+        if pageChipID != before {
+            store.dayOffset = 0
+            focusedID = nil
+        }
     }
 
     /// The chip on top of the page shown (Menu lands there).
@@ -192,21 +241,25 @@ struct SportsView: View {
                     Group {
                     SportsChip(title: L10n.string("livetv_sports_my_teams", fallback: "My Teams"), systemImage: SportsSymbols.myTeams,
                                selected: page == .myTeams, focus: $chipFocus, focusID: "page.myTeams") {
-                        page = .myTeams
+                        switchTo { page = .myTeams }
                         store.loadFollowed()
                     }
                     SportsChip(title: L10n.string("livetv_sports_all", fallback: "All Events"),
                                selected: page == .events && sport == nil && !liveOnly, focus: $chipFocus, focusID: "page.all") {
-                        page = .events
-                        sport = nil
-                        liveOnly = false
+                        switchTo {
+                            page = .events
+                            sport = nil
+                            liveOnly = false
+                        }
                     }
                     SportsChip(title: liveCount > 0 ? L10n.format("livetv_sports_live_count", fallback: "Live (%d)", liveCount)
                                                     : L10n.string("livetv_sports_live", fallback: "Live"),
                                systemImage: SportsSymbols.live,
                                selected: page == .events && liveOnly, focus: $chipFocus, focusID: "page.live") {
-                        page = .events
-                        liveOnly.toggle()
+                        switchTo {
+                            page = .events
+                            liveOnly.toggle()
+                        }
                     }
                     SportsChip(title: L10n.string("livetv_sports_tables", fallback: "Tables"), systemImage: SportsSymbols.tables, selected: page == .tables,
                                focus: $chipFocus, focusID: "page.tables") {
@@ -223,8 +276,10 @@ struct SportsView: View {
                         SportsChip(title: item.label, systemImage: SportsSymbols.symbol(item), selected: page == .events && sport == item,
                                    onLongPress: { movingSport = item },
                                    focus: $chipFocus, focusID: "sport." + item.rawValue) {
-                            page = .events
-                            sport = sport == item ? nil : item
+                            switchTo {
+                                page = .events
+                                sport = sport == item ? nil : item
+                            }
                         }
                         .disabled(movingSport != nil && movingSport != item)
                     }
@@ -238,15 +293,17 @@ struct SportsView: View {
                                          .init(color: .clear, location: 1)], startPoint: .leading, endPoint: .trailing))
             // On a sport: how to move it (in the row's own space, nothing moves).
             .overlay(alignment: .topTrailing) {
-                SportsMoveTip(shown: chipFocus?.hasPrefix("sport.") == true && movingSport == nil)
+                SportsMoveTip(chip: chipFocus?.hasPrefix("sport.") == true && movingSport == nil ? chipFocus : nil)
                     .padding(.trailing, 90)
                     .offset(y: -10)
             }
             Spacer(minLength: 12)
             Group {
-                SportsChip(systemImage: "arrow.clockwise", selected: false, spinning: store.pending > 0) { store.refresh() }
+                // Named too: back from them along the row isn't "from outside".
+                SportsChip(systemImage: "arrow.clockwise", selected: false, spinning: store.pending > 0,
+                           focus: $chipFocus, focusID: "tool.refresh") { store.refresh() }
                     .accessibilityLabel(L10n.string("livetv_refresh", fallback: "Refresh"))
-                SportsChip(systemImage: "gearshape", selected: false) { showsQuickMenu = true }
+                SportsChip(systemImage: "gearshape", selected: false, focus: $chipFocus, focusID: "tool.menu") { showsQuickMenu = true }
                     .accessibilityLabel(L10n.string("livetv_sports_quick_menu", fallback: "Sports options"))
             }
             .disabled(movingSport != nil)
@@ -326,6 +383,7 @@ struct SportsView: View {
                                 ForEach(item.events) { event in
                                     SportsGameCard(event: event, league: item.league, width: Self.cardWidth,
                                                    hideScores: settings.hides(event), now: tick,
+                                                   focus: $gameFocus,
                                                    onFocus: { focusedID = event.id },
                                                    onOpen: { openGame = SportsGameID(id: event.id) })
                                 }
@@ -499,6 +557,8 @@ struct SportsGameCard: View {
     let now: Date
     /// The day too (My Teams: games of other days).
     var withDate = false
+    /// The page's focus on games (by game id).
+    var focus: FocusState<String?>.Binding? = nil
     let onFocus: () -> Void
     let onOpen: () -> Void
 
@@ -563,6 +623,7 @@ struct SportsGameCard: View {
         }
         .buttonStyle(LiveTVInvisibleButtonStyle())
         .focused($focused)
+        .modifier(ExternalFocusBinding(binding: focus, id: event.id))
         .onChange(of: focused) { _, now in if now { onFocus() } }
     }
 
@@ -1467,18 +1528,26 @@ struct SportsChipDivider: View {
     }
 }
 
-/// "Hold OK to move", over the end of the chip row while a chip you can
-/// move has focus (above it: nothing there to collide with, and it doesn't
-/// seem to point at another chip).
+/// "Hold OK to move", over the end of the chip row: a reminder only once
+/// focus has rested 30 s on the same chip you can move (round 17j: always
+/// there it looked odd); gone as focus moves on.
 struct SportsMoveTip: View {
-    let shown: Bool
+    /// The movable chip in focus (nil: none).
+    let chip: String?
+    @State private var shown = false
 
     var body: some View {
         Label(L10n.string("livetv_sports_hold_to_move", fallback: "Hold OK to move"), systemImage: "hand.tap")
             .font(.system(size: 15, weight: .semibold))
             .foregroundColor(.white.opacity(0.6))
             .opacity(shown ? 1 : 0)
-            .animation(.easeInOut(duration: 0.2), value: shown)
+            .animation(.easeInOut(duration: shown ? 0.6 : 0.15), value: shown)
             .allowsHitTesting(false)
+            .task(id: chip) {
+                shown = false
+                guard chip != nil else { return }
+                try? await Task.sleep(nanoseconds: 30_000_000_000)
+                if !Task.isCancelled { shown = true }
+            }
     }
 }
