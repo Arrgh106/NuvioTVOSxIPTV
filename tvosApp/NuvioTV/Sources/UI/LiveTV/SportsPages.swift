@@ -165,6 +165,10 @@ struct SportsTablesView: View {
                                 },
                                 onLongPress: { startMoving(item.id) },
                                 focus: $chipFocus)
+                            // From above or below only the chosen league (the
+                            // first in your order when the page opens): the
+                            // system goes straight there.
+                            .disabled(chipFocus == nil && item.id != league?.id)
                             .id(item.id)
                             .onAppear { store.wantLogo(item) }
                         }
@@ -179,13 +183,6 @@ struct SportsTablesView: View {
                     SportsMoveTip(chip: movingID == nil ? chipFocus : nil)
                         .padding(.trailing, 60)
                         .offset(y: -10)
-                }
-                // Into the leagues from above or below: the chosen one (the
-                // first in your order when the page opens), not the one the
-                // system finds right below Tables.
-                .onChange(of: chipFocus) { old, new in
-                    guard old == nil, let new, let chosen = league?.id, new != chosen else { return }
-                    DispatchQueue.main.async { chipFocus = chosen }
                 }
             }
             .focusSection()

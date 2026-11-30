@@ -21,8 +21,9 @@ final class SportsVenueStore: ObservableObject {
     private var pausedUntil = Date.distantPast
     private static let workers = 4
 
-    /// "2": links found before logos were turned away are asked again.
-    private static let imagesKey = "livetv.sports.venueImages2"
+    /// "2": links found before logos were turned away are asked again; "3":
+    /// race tracks' maps instead of their photos.
+    private static let imagesKey = "livetv.sports.venueImages3"
     private static let missesKey = "livetv.sports.venueMisses"
     private static let retryAfter: TimeInterval = 7 * 24 * 3600
 
@@ -141,6 +142,8 @@ final class SportsVenueStore: ObservableObject {
               let page = SportsVenues.parsePage(data), let item = page.item,
               let itemURL = SportsVenues.itemURL(item), let itemData = try await fetch(itemURL),
               SportsVenues.isVenue(page, item: itemData, city: city) else { return nil }
+        // A race track: its map or nothing (the series' colours).
+        if SportsVenues.isTrack(itemData, item: item) { return SportsVenues.trackMap(page.image) }
         // Wikidata's photo of it first; the article's picture only when it's
         // a photo (not the stadium's logo).
         return SportsVenues.groundImage(itemData, item: item) ?? page.image.flatMap { SportsVenues.isPhoto($0) ? $0 : nil }

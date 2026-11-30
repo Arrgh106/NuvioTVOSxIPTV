@@ -2598,6 +2598,27 @@ actor YouTubeTrailerResolver {
     private static let attemptBudget: TimeInterval = 12
 
     private static let clients: [Client] = [
+        // Fork: YouTube's visionOS client first, as Android's
+        // InAppYouTubeExtractor: it still gets whole HD tracks and a 1080p
+        // HLS stream with sound where the others are cut off after the
+        // first megabyte (no PO token). Needs a visitor id (see below).
+        Client(
+            key: "visionos",
+            id: "101",
+            version: "1.02",
+            userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+            context: [
+                "clientName": "VISIONOS",
+                "clientVersion": "1.02",
+                "deviceMake": "Apple",
+                "deviceModel": "RealityDevice17,1",
+                "osName": "visionOS",
+                "osVersion": "26.5.23O471",
+                "hl": "en",
+                "gl": "US"
+            ],
+            priority: 0
+        ),
         Client(
             key: "ios",
             id: "5",
@@ -2613,7 +2634,7 @@ actor YouTubeTrailerResolver {
                 "hl": "en",
                 "gl": "US"
             ],
-            priority: 0
+            priority: 1
         ),
         Client(
             key: "android",
@@ -2630,7 +2651,7 @@ actor YouTubeTrailerResolver {
                 "hl": "en",
                 "gl": "US"
             ],
-            priority: 1
+            priority: 2
         ),
         Client(
             key: "android_vr",
@@ -2649,11 +2670,14 @@ actor YouTubeTrailerResolver {
                 "hl": "en",
                 "gl": "US"
             ],
-            priority: 2
+            priority: 3
         )
     ]
 
     private var cachedConfig: WatchConfig?
+    /// Fork: the visitor id YouTube gave in an answer (kept for the next
+    /// asks; the watch page isn't asked: it meets a captcha on tvOS).
+    private var learntVisitorData: String?
     private var previewCache: [String: (source: TrailerPlaybackSource, date: Date)] = [:]
     private var probeResults: [String: Bool] = [:]
     private enum AttemptContext {
@@ -2792,14 +2816,26 @@ actor YouTubeTrailerResolver {
 
         for client in Self.clients {
             guard canContinueAttempt else { return nil }
-            guard let playerResponse = try? await fetchPlayerResponse(
+            let visitor = learntVisitorData ?? config.visitorData
+            guard var playerResponse = try? await fetchPlayerResponse(
                 apiKey: config.apiKey,
                 videoId: videoId,
                 client: client,
-                visitorData: config.visitorData
+                visitorData: visitor
             ) else {
                 guard canContinueAttempt else { return nil }
                 continue
+            }
+            guard canContinueAttempt else { return nil }
+            // Fork: without a visitor id the visionOS client answers
+            // LOGIN_REQUIRED, and that answer carries one: asked once more
+            // with it, and it's kept.
+            if stringValue(mapValue(playerResponse, key: "playabilityStatus"), key: "status") == "LOGIN_REQUIRED",
+               let given = stringValue(mapValue(playerResponse, key: "responseContext"), key: "visitorData"),
+               !given.isEmpty, given != visitor,
+               let again = try? await fetchPlayerResponse(apiKey: config.apiKey, videoId: videoId, client: client, visitorData: given) {
+                learntVisitorData = given
+                playerResponse = again
             }
             guard canContinueAttempt else { return nil }
 

@@ -320,9 +320,12 @@ final class SportsStore: ObservableObject {
             var list: [SportsEvent] = []
             for key in Self.keys(league, day: offset, now: now) {
                 for event in boards[key]?.events ?? [] where seen.insert(event.id).inserted {
+                    // Several days (a race weekend, a tournament): its own
+                    // days only, the last one's included (no day after:
+                    // Qatar's Grand Prix showed on the Monday).
                     let inDay = event.hasTime
                         ? (event.start >= start && event.start < end)
-                        : (event.start < end && (event.end ?? event.start).addingTimeInterval(24 * 3600) > start)
+                        : (event.start < end && Self.calendar.startOfDay(for: event.end ?? event.start) >= start)
                     if inDay { list.append(SportsStale.fix(event, sport: league.sport, now: now)) }
                 }
             }

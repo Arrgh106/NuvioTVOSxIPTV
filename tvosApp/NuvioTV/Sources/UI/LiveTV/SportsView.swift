@@ -180,32 +180,26 @@ struct SportsView: View {
 
     // MARK: Up and down (round 17j)
 
-    /// Into the days (from the chips or the games): the chosen day. Into
-    /// the chips from below (or from outside: the side menu, a page's
-    /// content): the chosen page's or sport's chip. Along a row: as it goes.
+    /// Where focus is, as it moves (kept while it's away: a game's page,
+    /// the quick menu), so a row it comes into offers only its chosen
+    /// element: the system goes straight there, no stop on what's right
+    /// below or above (Mon 7 under Racing) and no jump after.
     private func routeChips(from old: String?, to new: String?) {
-        guard let new else { return }
-        let fromDays = old?.hasPrefix("day.") == true
-        if new.hasPrefix("day.") {
-            let chosen = "day.\(store.dayOffset)"
-            if !fromDays, new != chosen { DispatchQueue.main.async { chipFocus = chosen } }
-            lastArea = "days"
-        } else {
-            if (fromDays || old == nil), new.hasPrefix("page.") || new.hasPrefix("sport."), new != pageChipID {
-                let chosen = pageChipID
-                DispatchQueue.main.async { chipFocus = chosen }
-            }
-            lastArea = "chips"
+        guard let new else {
+            // Into a page's own content (My Teams, Tables).
+            if page != .events { lastArea = "content" }
+            return
         }
+        lastArea = new.hasPrefix("day.") ? "days" : "chips"
     }
 
-    /// Down from the days: the first game of the day, not the one below.
     private func routeGames(from old: String?, to new: String?) {
-        guard let new else { return }
-        if old == nil, lastArea == "days", let first = shown.first?.events.first?.id, new != first {
-            DispatchQueue.main.async { gameFocus = first }
-        }
-        lastArea = "games"
+        if new != nil { lastArea = "games" }
+    }
+
+    /// A row's other elements take focus only once focus is in the row.
+    private func reachable(_ area: String, chosen: Bool) -> Bool {
+        chosen || lastArea == area
     }
 
     /// Another page or sport: the day back to Today.
@@ -235,6 +229,10 @@ struct SportsView: View {
         let games = allGames
         let sports = Set(games.map(\.league.sport))
         let liveCount = games.reduce(0) { $0 + $1.events.filter { $0.state == .live }.count }
+        // The chosen chip may be gone (a sport with no games that day):
+        // then every chip takes focus.
+        let chosenThere = page != .events || sport == nil || sports.contains(sport!)
+        let open = lastArea == "chips" || !chosenThere
         return HStack(spacing: 14) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 14) {
@@ -244,6 +242,7 @@ struct SportsView: View {
                         switchTo { page = .myTeams }
                         store.loadFollowed()
                     }
+                    .disabled(!open && pageChipID != "page.myTeams")
                     SportsChip(title: L10n.string("livetv_sports_all", fallback: "All Events"),
                                selected: page == .events && sport == nil && !liveOnly, focus: $chipFocus, focusID: "page.all") {
                         switchTo {
@@ -252,6 +251,7 @@ struct SportsView: View {
                             liveOnly = false
                         }
                     }
+                    .disabled(!open && pageChipID != "page.all")
                     SportsChip(title: liveCount > 0 ? L10n.format("livetv_sports_live_count", fallback: "Live (%d)", liveCount)
                                                     : L10n.string("livetv_sports_live", fallback: "Live"),
                                systemImage: SportsSymbols.live,
@@ -261,10 +261,12 @@ struct SportsView: View {
                             liveOnly.toggle()
                         }
                     }
+                    .disabled(!open && pageChipID != "page.live")
                     SportsChip(title: L10n.string("livetv_sports_tables", fallback: "Tables"), systemImage: SportsSymbols.tables, selected: page == .tables,
                                focus: $chipFocus, focusID: "page.tables") {
-                        page = .tables
+                        switchTo { page = .tables }
                     }
+                    .disabled(!open && pageChipID != "page.tables")
                     }
                     // Still while a sport chip moves.
                     .disabled(movingSport != nil)
@@ -281,7 +283,7 @@ struct SportsView: View {
                                 sport = sport == item ? nil : item
                             }
                         }
-                        .disabled(movingSport != nil && movingSport != item)
+                        .disabled((movingSport != nil && movingSport != item) || (!open && pageChipID != "sport." + item.rawValue))
                     }
                 }
                 .padding(.vertical, 14)
@@ -306,7 +308,7 @@ struct SportsView: View {
                 SportsChip(systemImage: "gearshape", selected: false, focus: $chipFocus, focusID: "tool.menu") { showsQuickMenu = true }
                     .accessibilityLabel(L10n.string("livetv_sports_quick_menu", fallback: "Sports options"))
             }
-            .disabled(movingSport != nil)
+            .disabled(movingSport != nil || !open)
         }
     }
 
@@ -321,6 +323,7 @@ struct SportsView: View {
                             store.dayOffset = offset
                             focusedID = nil
                         }
+                        .disabled(!reachable("days", chosen: offset == store.dayOffset))
                         .id(offset)
                     }
                 }
@@ -386,6 +389,7 @@ struct SportsView: View {
                                                    focus: $gameFocus,
                                                    onFocus: { focusedID = event.id },
                                                    onOpen: { openGame = SportsGameID(id: event.id) })
+                                    .disabled(!reachable("games", chosen: event.id == games.first?.events.first?.id))
                                 }
                             }
                         }
@@ -1089,7 +1093,17 @@ struct SportsBackdrop: View {
         let image = found ?? (photo ? held : nil)
         ZStack {
             Color.black
-            if let image {
+            if let image, SportsVenues.isMap(image) {
+                // A race track's map: its lines light on the right, over the
+                // series' colours.
+                SportsImage(url: image) { Color.clear }
+                    .grayscale(1)
+                    .colorInvert()
+                    .opacity(0.35)
+                    .padding(80)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+                    .transition(.opacity)
+            } else if let image {
                 Color.clear
                     .overlay { SportsImage(url: image, fill: true) { Color.clear } }
                     .clipped()
