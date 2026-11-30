@@ -835,7 +835,7 @@ final class SportsStore: ObservableObject {
     }
 
     nonisolated private static func f1Weekend(from: Date, to: Date) async -> SportsRaceWeekend? {
-        let year = calendar.component(.year, from: from)
+        let year = Calendar.current.component(.year, from: from)
         guard let url = SportsRacing.openF1SessionsURL(year: year), let data = await fetch(url) else { return nil }
         let found = SportsRacing.openF1Sessions(data, from: from, to: to)
         guard !found.isEmpty else { return nil }
