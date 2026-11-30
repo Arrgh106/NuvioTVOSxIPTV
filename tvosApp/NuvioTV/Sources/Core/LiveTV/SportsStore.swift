@@ -306,6 +306,7 @@ final class SportsStore: ObservableObject {
     /// The boards a league's games of a day are in.
     private static func keys(_ league: League, day offset: Int, now: Date = Date()) -> [String] {
         if league.onOpenLiga { return [league.id + "|S\(SportsOpenLiga.season(dayStart(offset, now: now)))"] }
+        if league.onMotoGP { return [league.id + "|Y\(calendar.component(.year, from: dayStart(offset, now: now)))"] }
         return SportsESPN.espnDays(from: dayStart(offset, now: now), to: dayStart(offset + 1, now: now)).map { league.id + "|" + $0 }
     }
 
@@ -377,6 +378,7 @@ final class SportsStore: ObservableObject {
     /// other days (a season 30 min).
     private func maxAge(_ board: Board, league: League, offset: Int, now: Date) -> TimeInterval {
         if league.onOpenLiga { return Self.busy(board.events, now: now) ? 60 : 30 * 60 }
+        if league.onMotoGP { return 30 * 60 }
         if Self.busy(board.events, now: now) { return 30 }
         if abs(offset) <= 1 { return 10 * 60 }
         return offset < 0 ? 6 * 3600 : 3 * 3600
@@ -457,6 +459,9 @@ final class SportsStore: ObservableObject {
             let parsed = SportsOpenLiga.parseMatches(league, data: data)
             return ParsedBoard(leagueID: league.id, events: parsed.events, goals: parsed.goals, logo: nil)
         }
+        if league.onMotoGP {
+            return ParsedBoard(leagueID: league.id, events: SportsRacing.motoGPEvents(data, leagueId: league.id), goals: [:], logo: nil)
+        }
         return ParsedBoard(leagueID: league.id, events: SportsESPN.parseScoreboard(league, data: data), goals: [:],
                            logo: SportsESPN.leagueLogo(data))
     }
@@ -468,6 +473,10 @@ final class SportsStore: ObservableObject {
     }
 
     private func store(_ league: League, key: String, data: Data) {
+        if league.onMotoGP {
+            boards[key] = Board(fetchedAt: Date(), events: SportsRacing.motoGPEvents(data, leagueId: league.id))
+            return
+        }
         if league.onOpenLiga {
             let parsed = SportsOpenLiga.parseMatches(league, data: data)
             boards[key] = Board(fetchedAt: Date(), events: parsed.events)
@@ -489,6 +498,13 @@ final class SportsStore: ObservableObject {
     /// ("league|S2026").
     nonisolated private static func fetchBoard(_ league: League, key: String) async -> Data? {
         let tail = String(key.split(separator: "|").last ?? "")
+        if league.onMotoGP {
+            // The season's id first, then its weekends.
+            guard tail.hasPrefix("Y"), let year = Int(tail.dropFirst()), let seasonsURL = SportsRacing.motoGPSeasonsURL(),
+                  let seasons = await fetch(seasonsURL), let season = SportsRacing.motoGPSeason(seasons, year: year),
+                  let url = SportsRacing.motoGPEventsURL(season: season) else { return nil }
+            return await fetch(url)
+        }
         if league.onOpenLiga {
             guard tail.hasPrefix("S"), let season = Int(tail.dropFirst()),
                   let url = SportsOpenLiga.matchesURL(league, season: season) else { return nil }
@@ -692,7 +708,9 @@ final class SportsStore: ObservableObject {
         standingsLoading.insert(league.id)
         defer { standingsLoading.remove(league.id) }
         let table: SportsStandings?
-        if league.onOpenLiga {
+        if league.hasRaceTable {
+            table = await Self.raceStandings(league, year: Self.calendar.component(.year, from: Date()))
+        } else if league.onOpenLiga {
             guard let url = SportsOpenLiga.tableURL(league, season: SportsOpenLiga.season(Date())),
                   let data = await Self.fetch(url) else { return standings[league.id] }
             table = SportsOpenLiga.parseTable(league, data: data)
@@ -765,6 +783,118 @@ final class SportsStore: ObservableObject {
         return SportsLiveTable.apply(table, games: counted)
     }
 
+    // MARK: Motorsport (round 18)
+
+    private var raceWeekends: [String: (at: Date, weekend: SportsRaceWeekend)] = [:]
+
+    /// The championships: Formula 1's drivers and constructors (Jolpica),
+    /// MotoGP's, Moto2's and Moto3's riders (MotoGP's API).
+    nonisolated private static func raceStandings(_ league: League, year: Int) async -> SportsStandings? {
+        if league.onMotoGP {
+            guard let seasonsURL = SportsRacing.motoGPSeasonsURL(), let seasons = await fetch(seasonsURL),
+                  let season = SportsRacing.motoGPSeason(seasons, year: year)
+                    ?? SportsRacing.motoGPSeason(seasons, year: year - 1),
+                  let categoriesURL = SportsRacing.motoGPCategoriesURL(season: season),
+                  let categoriesData = await fetch(categoriesURL) else { return nil }
+            var groups: [SportsStandingsGroup] = []
+            for category in SportsRacing.motoGPCategories(categoriesData) {
+                guard let url = SportsRacing.motoGPStandingsURL(season: season, category: category.id),
+                      let data = await fetch(url),
+                      let group = SportsRacing.motoGPStandings(data, className: category.name) else { continue }
+                groups.append(group)
+            }
+            return groups.isEmpty ? nil : SportsStandings(leagueId: league.id, kind: .racing, columns: SportsRacing.racingColumns, groups: groups)
+        }
+        for season in [year, year - 1] {
+            guard let driversURL = SportsRacing.jolpicaDriversURL(year: season), let drivers = await fetch(driversURL) else { continue }
+            var teams: Data?
+            if let teamsURL = SportsRacing.jolpicaTeamsURL(year: season) { teams = await fetch(teamsURL) }
+            if let table = SportsRacing.jolpicaStandings(leagueId: league.id, drivers: drivers, teams: teams) { return table }
+        }
+        return nil
+    }
+
+    /// A race weekend's sessions and results: Formula 1 from OpenF1,
+    /// MotoGP's three classes from its API (kept 2 minutes while it's on,
+    /// else 30).
+    func raceWeekend(_ event: SportsEvent, league: League) async -> SportsRaceWeekend? {
+        let maxAge: TimeInterval = event.state == .live ? 120 : 30 * 60
+        if let kept = raceWeekends[event.id], Date().timeIntervalSince(kept.at) < maxAge { return kept.weekend }
+        let weekend: SportsRaceWeekend?
+        if league.onMotoGP, let eventID = event.espnId {
+            weekend = await Self.motoGPWeekend(eventID: eventID, year: Self.calendar.component(.year, from: event.start))
+        } else if league.id == "racing/f1" {
+            weekend = await Self.f1Weekend(from: event.start, to: event.end ?? event.start.addingTimeInterval(3 * 24 * 3600))
+        } else {
+            weekend = nil
+        }
+        guard let weekend else { return raceWeekends[event.id]?.weekend }
+        if raceWeekends.count > 20 { raceWeekends.removeAll() }
+        raceWeekends[event.id] = (Date(), weekend)
+        return weekend
+    }
+
+    nonisolated private static func f1Weekend(from: Date, to: Date) async -> SportsRaceWeekend? {
+        let year = calendar.component(.year, from: from)
+        guard let url = SportsRacing.openF1SessionsURL(year: year), let data = await fetch(url) else { return nil }
+        let found = SportsRacing.openF1Sessions(data, from: from, to: to)
+        guard !found.isEmpty else { return nil }
+        let now = Date()
+        // The drivers once (the latest session started), the results of
+        // each session started, two at a time (OpenF1 asks for restraint).
+        let started = found.filter { ($0.session.start ?? .distantFuture) <= now }
+        var driverData: Data?
+        if let last = started.last, let url = SportsRacing.openF1DriversURL(session: last.key) { driverData = await fetch(url) }
+        let drivers = driverData
+        var sessions = found.map(\.session)
+        for chunk in stride(from: 0, to: started.count, by: 2).map({ Array(started[$0..<min($0 + 2, started.count)]) }) {
+            await withTaskGroup(of: (String, [SportsRaceResult]).self) { group in
+                for item in chunk {
+                    group.addTask {
+                        guard let url = SportsRacing.openF1ResultsURL(session: item.key), let data = await fetch(url) else {
+                            return (item.session.id, [])
+                        }
+                        return (item.session.id, SportsRacing.openF1Results(data, drivers: drivers, kind: item.session.kind))
+                    }
+                }
+                for await (id, results) in group {
+                    if let index = sessions.firstIndex(where: { $0.id == id }) { sessions[index].results = results }
+                }
+            }
+        }
+        return SportsRaceWeekend(classes: [SportsRaceClass(name: "Formula 1", sessions: sessions)])
+    }
+
+    nonisolated private static func motoGPWeekend(eventID: String, year: Int) async -> SportsRaceWeekend? {
+        guard let seasonsURL = SportsRacing.motoGPSeasonsURL(), let seasons = await fetch(seasonsURL),
+              let season = SportsRacing.motoGPSeason(seasons, year: year),
+              let categoriesURL = SportsRacing.motoGPCategoriesURL(season: season),
+              let categoriesData = await fetch(categoriesURL) else { return nil }
+        let now = Date()
+        var classes: [SportsRaceClass] = []
+        for category in SportsRacing.motoGPCategories(categoriesData) {
+            guard let url = SportsRacing.motoGPSessionsURL(event: eventID, category: category.id),
+                  let data = await fetch(url) else { continue }
+            var sessions = SportsRacing.motoGPSessions(data)
+            let started = sessions.filter { ($0.start ?? .distantFuture) <= now }
+            await withTaskGroup(of: (String, [SportsRaceResult]).self) { group in
+                for session in started {
+                    group.addTask {
+                        guard let url = SportsRacing.motoGPClassificationURL(session: session.id), let data = await fetch(url) else {
+                            return (session.id, [])
+                        }
+                        return (session.id, SportsRacing.motoGPClassification(data, kind: session.kind))
+                    }
+                }
+                for await (id, results) in group {
+                    if let index = sessions.firstIndex(where: { $0.id == id }) { sessions[index].results = results }
+                }
+            }
+            if !sessions.isEmpty { classes.append(SportsRaceClass(name: category.name, sessions: sessions)) }
+        }
+        return classes.isEmpty ? nil : SportsRaceWeekend(classes: classes)
+    }
+
     // MARK: A game's page (17c)
 
     private var summaries: [String: (at: Date, extras: SportsGameExtras)] = [:]
@@ -832,6 +962,16 @@ final class SportsStore: ObservableObject {
             }
             return extras
         }
+        // Motorsport: no game summary (ESPN has none for a race); the
+        // weekend's sessions from the series' own sources (round 18).
+        if league.sport == .racing {
+            var extras = SportsGameExtras()
+            extras.venue = event.venue
+            extras.city = event.city
+            // The race page only: the Sports page's panel spends no requests.
+            if withAPI { extras.race = await raceWeekend(event, league: league) }
+            return extras
+        }
         guard let espnId = event.espnId, let url = SportsSummary.url(league, espnId: espnId) else { return nil }
         let maxAge: TimeInterval = event.state == .live ? 25 : 30 * 60
         if let kept = summaries[event.id], Date().timeIntervalSince(kept.at) < maxAge { return kept.extras }
@@ -846,7 +986,8 @@ final class SportsStore: ObservableObject {
     func refreshGame(_ event: SportsEvent) async {
         guard let league = SportsCatalog.league(event.leagueId) else { return }
         let key = league.onOpenLiga ? league.id + "|S\(SportsOpenLiga.season(event.start))"
-                                    : league.id + "|" + SportsESPN.espnDay(event.start)
+            : (league.onMotoGP ? league.id + "|Y\(Self.calendar.component(.year, from: event.start))"
+                               : league.id + "|" + SportsESPN.espnDay(event.start))
         guard let data = await Self.fetchBoard(league, key: key) else { return }
         store(league, key: key, data: data)
     }

@@ -227,7 +227,8 @@ extension SportsCatalog {
         League(id: "racing/f1", sport: .racing, name: "Formula 1", short: "F1", espnPath: "racing/f1", kind: .event, guideWords: ["Formula 1", "F1", "Grand Prix"], regions: everywhere, minutes: 120, color: 0xFFE10600),
         League(id: "racing/nascar-premier", sport: .racing, name: "NASCAR Cup", short: "NASCAR", espnPath: "racing/nascar-premier", kind: .event, guideWords: ["NASCAR"], regions: us, minutes: 210, color: 0xFF007AC2),
         League(id: "racing/irl", sport: .racing, name: "IndyCar", short: "INDY", espnPath: "racing/irl", kind: .event, guideWords: ["IndyCar"], regions: us, minutes: 180, color: 0xFF1E1E1E),
-        League(id: "guide/motogp", sport: .racing, name: "MotoGP", short: "MOTOGP", kind: .event, guideWords: ["MotoGP"], regions: ["UK", "IE", "AU", "OTHER"], guideOnly: true, fixtureSlug: "motogp", color: 0xFF231F20),
+        // Round 18: from MotoGP's own results API (MotoGP, Moto2, Moto3).
+        League(id: "guide/motogp", sport: .racing, name: "MotoGP", short: "MOTOGP", kind: .event, guideWords: ["MotoGP", "Moto2", "Moto3"], regions: everywhere, minutes: 60, color: 0xFFD50000),
         League(id: "golf/pga", sport: .golf, name: "PGA Tour", short: "PGA", espnPath: "golf/pga", kind: .event, guideWords: ["PGA Tour", "Golf"], regions: everywhere, minutes: 360, color: 0xFF003865),
         League(id: "golf/eur", sport: .golf, name: "DP World Tour", short: "DPWT", espnPath: "golf/eur", kind: .event, guideWords: ["DP World Tour", "Golf"], regions: ["UK", "IE", "OTHER"], minutes: 360, color: 0xFF0A1F44),
         League(id: "golf/lpga", sport: .golf, name: "LPGA Tour", short: "LPGA", espnPath: "golf/lpga", kind: .event, guideWords: ["LPGA", "Golf"], regions: us, minutes: 300, color: 0xFF00205B),

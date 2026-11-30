@@ -96,8 +96,16 @@ struct League: Identifiable, Hashable, Sendable {
     /// OpenLigaDB has it (German football ESPN lacks: the 3. Liga).
     var onOpenLiga: Bool { id.hasPrefix("openligadb/") }
 
-    /// Its games can be asked for (ESPN or OpenLigaDB).
-    var hasFeed: Bool { onESPN || onOpenLiga }
+    /// MotoGP's own results API has it (round 18; the id stays the guide's
+    /// one, so your choices for it are kept).
+    var onMotoGP: Bool { id == "guide/motogp" }
+
+    /// A championship table from a motorsport source (Formula 1: Jolpica;
+    /// MotoGP: its API), on Tables and the race page.
+    var hasRaceTable: Bool { id == "racing/f1" || onMotoGP }
+
+    /// Its games can be asked for (ESPN, OpenLigaDB, MotoGP).
+    var hasFeed: Bool { onESPN || onOpenLiga || onMotoGP }
 
     /// ESPN's scoreboard has it (the other feeds come later).
     var onESPN: Bool {

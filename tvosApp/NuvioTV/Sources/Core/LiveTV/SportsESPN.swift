@@ -237,7 +237,9 @@ enum SportsESPN {
             let multiDay = end.map { $0.timeIntervalSince(start) > 20 * 3600 } ?? false
             // A tournament that runs for days isn't over (or not started)
             // between its first day and its last.
-            let underWay = multiDay && end.map { $0.addingTimeInterval(24 * 3600) > now } == true && start <= now
+            // (ESPN's end of a race weekend is the race's start: on for its
+            // few hours, not the whole next day: Qatar was "Live" on Monday.)
+            let underWay = multiDay && end.map { $0.addingTimeInterval(4 * 3600) > now } == true && start <= now
             let shown = underWay && (state == .post || state == .pre) ? GameState.live : state
             var note: String?
             if multiDay, let end {

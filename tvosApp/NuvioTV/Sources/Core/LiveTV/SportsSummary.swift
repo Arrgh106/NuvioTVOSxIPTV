@@ -108,6 +108,8 @@ struct SportsGameExtras: Sendable {
     var lineups: [SportsLineup] = []
     /// ESPN's live ticker, newest first (17i); empty without a real one.
     var ticker: [SportsTickerLine] = []
+    /// A race weekend's sessions and results (round 18, motorsport).
+    var race: SportsRaceWeekend?
 
     var hasInfo: Bool { venue != nil || tempF != nil || referee != nil || attendance != nil }
     var hasOdds: Bool { homeWin != nil && awayWin != nil }

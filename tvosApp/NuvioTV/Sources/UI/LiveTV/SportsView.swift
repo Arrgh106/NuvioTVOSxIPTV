@@ -202,14 +202,20 @@ struct SportsView: View {
         chosen || lastArea == area
     }
 
-    /// Another page or sport: the day back to Today.
+    /// Another page or sport: the day back to Today; a sport with nothing
+    /// today but on the day shown stays on that day (Racing on the day
+    /// after a Grand Prix).
     private func switchTo(_ change: () -> Void) {
         let before = pageChipID
         change()
-        if pageChipID != before {
-            store.dayOffset = 0
-            focusedID = nil
-        }
+        guard pageChipID != before else { return }
+        focusedID = nil
+        if let sport, page == .events, !hasGames(sport, day: 0), hasGames(sport, day: store.dayOffset) { return }
+        store.dayOffset = 0
+    }
+
+    private func hasGames(_ sport: Sport, day: Int) -> Bool {
+        store.games(day: day, now: tick).contains { $0.league.sport == sport && !$0.events.isEmpty }
     }
 
     /// The chip on top of the page shown (Menu lands there).
@@ -229,9 +235,9 @@ struct SportsView: View {
         let games = allGames
         let sports = Set(games.map(\.league.sport))
         let liveCount = games.reduce(0) { $0 + $1.events.filter { $0.state == .live }.count }
-        // The chosen chip may be gone (a sport with no games that day):
+        // The chosen chip may be gone (a sport without a league shown):
         // then every chip takes focus.
-        let chosenThere = page != .events || sport == nil || sports.contains(sport!)
+        let chosenThere = page != .events || sport == nil || Set(settings.shownLeagues.map(\.sport)).contains(sport!)
         let open = lastArea == "chips" || !chosenThere
         return HStack(spacing: 14) {
             ScrollView(.horizontal, showsIndicators: false) {
@@ -272,8 +278,12 @@ struct SportsView: View {
                     .disabled(movingSport != nil)
                     // The fixed chips apart from the sports you can move.
                     SportsChipDivider()
-                    // Your sports, in your order (Settings → Sports).
-                    let shownSports = settings.visibleSports.filter { sports.contains($0) }
+                    // Your sports, in your order (Settings → Sports): every
+                    // one with a league shown, whatever the day (round 18: a
+                    // chip that came and went with the day left focus
+                    // nowhere).
+                    let leagueSports = Set(settings.shownLeagues.map(\.sport))
+                    let shownSports = settings.visibleSports.filter { leagueSports.contains($0) }
                     ForEach(shownSports, id: \.self) { item in
                         SportsChip(title: item.label, systemImage: SportsSymbols.symbol(item), selected: page == .events && sport == item,
                                    onLongPress: { movingSport = item },
@@ -369,7 +379,8 @@ struct SportsView: View {
                 Text(store.pending > 0
                      ? L10n.string("livetv_sports_loading", fallback: "Getting the games…")
                      : (liveOnly ? L10n.string("livetv_sports_none_live", fallback: "Nothing live right now.")
-                                 : L10n.string("livetv_sports_none", fallback: "No games this day in your leagues. Add leagues with the gear (Leagues).")))
+                                 : (sport.map { L10n.format("livetv_sports_none_sport_format", fallback: "No %@ this day.", $0.label) }
+                                    ?? L10n.string("livetv_sports_none", fallback: "No games this day in your leagues. Add leagues with the gear (Leagues)."))))
                     .font(.system(size: 24))
                     .foregroundColor(.white.opacity(0.7))
                     .multilineTextAlignment(.center)
@@ -1090,20 +1101,13 @@ struct SportsBackdrop: View {
     var body: some View {
         let colors = (scene?.colors ?? []).map { Color(sportsARGB: $0) }
         let found = photo ? venues.image(scene?.venue) : nil
-        let image = found ?? (photo ? held : nil)
+        // A track's map is no backdrop: the colours as without a photo.
+        let image = (found ?? (photo ? held : nil)).flatMap { SportsVenues.isMap($0) ? nil : $0 }
         ZStack {
             Color.black
-            if let image, SportsVenues.isMap(image) {
-                // A race track's map: its lines light on the right, over the
-                // series' colours.
-                SportsImage(url: image) { Color.clear }
-                    .grayscale(1)
-                    .colorInvert()
-                    .opacity(0.35)
-                    .padding(80)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
-                    .transition(.opacity)
-            } else if let image {
+            // A race track's map isn't a backdrop (the series' colours are;
+            // the map is on the race page's Match Info).
+            if let image, !SportsVenues.isMap(image) {
                 Color.clear
                     .overlay { SportsImage(url: image, fill: true) { Color.clear } }
                     .clipped()

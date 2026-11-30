@@ -139,7 +139,8 @@ struct SportsTablesView: View {
     /// Leagues that may have tables: the ones shown and the ones of your
     /// teams (sports you turned off left out).
     private var candidates: [League] {
-        var list = settings.shownLeagues.filter { $0.kind == .teams }
+        // Round 18: Formula 1's and MotoGP's championships too.
+        var list = settings.shownLeagues.filter { $0.kind == .teams || $0.hasRaceTable }
         for team in settings.followed {
             if let league = SportsCatalog.league(team.leagueId), settings.isSportShown(league.sport), !list.contains(league) {
                 list.insert(league, at: 0)
@@ -225,8 +226,11 @@ struct SportsTablesView: View {
                 })
                 .frame(width: 1130)
                 .focusSection()
-                teamPanel(focusedRow ?? standings.groups.first?.rows.first, league: league, standings: standings)
-                    .focusSection()
+                // A championship (drivers, riders) has no team panel.
+                if league.kind == .teams {
+                    teamPanel(focusedRow ?? standings.groups.first?.rows.first, league: league, standings: standings)
+                        .focusSection()
+                }
             }
             .padding(.horizontal, 60)
             .padding(.bottom, 30)
@@ -561,15 +565,18 @@ private struct SportsTableRowView: View {
                     SportsTableMove(move: move ?? 0, focused: focused)
                         .frame(width: 24, alignment: .leading)
                 }
-                ZStack {
-                    Circle().fill(Color.white.opacity(0.92))
-                    if let url = SportsTeamLogo.url(row.logo, size: 40) {
-                        SportsImage(url: url, pixels: SportsImageSize.bucket(40)) { Color.clear }
-                            .padding(6)
+                // A driver's or rider's line has no logo: no empty disc.
+                if row.logo != nil {
+                    ZStack {
+                        Circle().fill(Color.white.opacity(0.92))
+                        if let url = SportsTeamLogo.url(row.logo, size: 40) {
+                            SportsImage(url: url, pixels: SportsImageSize.bucket(40)) { Color.clear }
+                                .padding(6)
+                        }
                     }
+                    .frame(width: 40, height: 40)
+                    .padding(.trailing, 14)
                 }
-                .frame(width: 40, height: 40)
-                .padding(.trailing, 14)
                 HStack(spacing: 10) {
                     Text(name ?? row.name).lineLimit(1)
                     // A team you follow.

@@ -1580,5 +1580,44 @@ check(cornerInfo.team == "Freiburg" && cornerInfo.detail == "Conceded by Maxime 
       && oddInfo.headline.isEmpty && oddInfo.detail == "Something new happens",
       "ticker: corner, offside, added time, a card; unknown words kept")
 
+// Round 18: motorsport (OpenF1, Jolpica, MotoGP's results API).
+let f1Sessions = SportsRacing.openF1Sessions(Data(#"[{"session_key":11421,"session_name":"Practice 1","date_start":"2026-11-27T13:30:00+00:00"},{"session_key":11424,"session_name":"Qualifying","date_start":"2026-11-28T18:00:00+00:00"},{"session_key":11428,"session_name":"Race","date_start":"2026-11-29T16:00:00+00:00"},{"session_key":11500,"session_name":"Race","date_start":"2026-12-06T13:00:00+00:00"}]"#.utf8),
+                                             from: SportsRacing.date("2026-11-27T13:30:00Z")!, to: SportsRacing.date("2026-11-29T16:00:00Z")!)
+check(f1Sessions.map(\.key) == [11421, 11424, 11428] && f1Sessions.map(\.session.name) == ["FP1", "Qualifying", "Race"]
+      && f1Sessions.map(\.session.kind) == [.practice, .qualifying, .race],
+      "racing: OpenF1's sessions of the weekend, named and kinded")
+let f1Drivers = Data(#"[{"driver_number":12,"first_name":"Kimi","last_name":"Antonelli","team_name":"Mercedes","team_colour":"27F4D2"},{"driver_number":63,"first_name":"George","last_name":"Russell","team_name":"Mercedes","team_colour":"27F4D2"},{"driver_number":14,"first_name":"Fernando","last_name":"Alonso","team_name":"Aston Martin","team_colour":"229971"}]"#.utf8)
+let f1Race = SportsRacing.openF1Results(Data(#"[{"position":null,"driver_number":14,"number_of_laps":34,"points":0.0,"dnf":true,"dns":false,"dsq":false,"gap_to_leader":null,"duration":null},{"position":2,"driver_number":63,"number_of_laps":57,"points":18.0,"dnf":false,"dns":false,"dsq":false,"gap_to_leader":31.476,"duration":5069.685},{"position":1,"driver_number":12,"number_of_laps":57,"points":25.0,"dnf":false,"dns":false,"dsq":false,"gap_to_leader":0,"duration":5038.209}]"#.utf8),
+                                        drivers: f1Drivers, kind: .race)
+check(f1Race.map(\.name) == ["Kimi Antonelli", "George Russell", "Fernando Alonso"] && f1Race[0].value == "1:23:58.209"
+      && f1Race[1].value == "+31.476" && f1Race[0].points == "25" && f1Race[0].teamColor == 0xFF27F4D2
+      && f1Race[2].status == "DNF" && f1Race[2].position == nil && f1Race[2].value == nil,
+      "racing: a race's result (time, gap, points, team colour, out last)")
+let f1Quali = SportsRacing.openF1Results(Data(#"[{"position":1,"driver_number":63,"duration":[82.557,82.079,81.695],"gap_to_leader":[0.0,0.0,0.0]},{"position":2,"driver_number":12,"duration":[82.708,82.373,81.823],"gap_to_leader":[0.151,0.294,0.128]}]"#.utf8),
+                                         drivers: f1Drivers, kind: .qualifying)
+check(f1Quali.map(\.value) == ["1:21.695", "+0.128"], "racing: qualifying's last round (best lap, gap)")
+let jolpica = SportsRacing.jolpicaStandings(leagueId: "racing/f1",
+    drivers: Data(#"{"MRData":{"StandingsTable":{"StandingsLists":[{"DriverStandings":[{"position":"1","points":"427","wins":"10","Driver":{"driverId":"antonelli","givenName":"Andrea Kimi","familyName":"Antonelli"},"Constructors":[{"name":"Mercedes"}]}]}]}}}"#.utf8),
+    teams: Data(#"{"MRData":{"StandingsTable":{"StandingsLists":[{"ConstructorStandings":[{"position":"1","points":"709","wins":"13","Constructor":{"constructorId":"mercedes","name":"Mercedes"}}]}]}}}"#.utf8))
+check(jolpica?.groups.map(\.name) == ["Drivers", "Constructors"] && jolpica?.groups[0].rows[0].name == "Andrea Kimi Antonelli"
+      && jolpica?.groups[0].rows[0].values["points"] == "427" && jolpica?.groups[1].rows[0].values["wins"] == "13"
+      && jolpica?.kind == .racing,
+      "racing: Jolpica's championships (drivers, constructors)")
+let motoEvents = SportsRacing.motoGPEvents(Data(#"[{"id":"t1","test":true,"name":"VALENCIA TEST","date_start":"2026-12-01","date_end":"2026-12-01","status":"NOT-STARTED","circuit":{"name":"Ricardo Tormo"}},{"id":"e1","test":false,"name":"GRAND PRIX OF VALENCIA","sponsored_name":"MOTUL GRAND PRIX OF VALENCIA","date_start":"2026-11-27","date_end":"2026-11-29","status":"FINISHED","circuit":{"name":"Circuit Ricardo Tormo","place":"Cheste"}}]"#.utf8),
+                                           leagueId: "guide/motogp")
+check(motoEvents.count == 1 && motoEvents[0].title == "Motul Grand Prix of Valencia" && !motoEvents[0].hasTime
+      && motoEvents[0].state == .post && motoEvents[0].venue == "Circuit Ricardo Tormo" && motoEvents[0].espnId == "e1",
+      "racing: MotoGP's weekends (tests left out), named, several days")
+let motoSessions = SportsRacing.motoGPSessions(Data(#"[{"id":"r","type":"RAC","date":"2026-11-29T14:00:00+00:00"},{"id":"w","type":"WUP","date":"2026-11-29T09:40:00+00:00"},{"id":"q2","type":"Q","number":2,"date":"2026-11-28T11:15:00+00:00"},{"id":"f1","type":"FP","number":1,"date":"2026-11-27T10:45:00+00:00"},{"id":"s","type":"SPR","date":"2026-11-28T15:25:00+00:00"}]"#.utf8))
+check(motoSessions.map(\.name) == ["FP1", "Q2", "Sprint", "Race"], "racing: MotoGP's sessions in order, warm-up left out")
+let motoRace = SportsRacing.motoGPClassification(Data(#"{"classification":[{"position":1,"rider":{"full_name":"Raul Fernandez","number":25,"country":{"iso":"ES"}},"team":{"name":"Trackhouse"},"gap":{"first":"0.000","lap":"0"},"time":"40:46.900","points":25,"status":"INSTND","total_laps":27},{"position":2,"rider":{"full_name":"Marc Marquez","number":93,"country":{"iso":"ES"}},"team":{"name":"Ducati"},"gap":{"first":"10.309","lap":"0"},"points":20,"status":"INSTND"},{"position":null,"rider":{"full_name":"Someone","number":1,"country":{"iso":"IT"}},"gap":{"first":"","lap":""},"status":"OUTSTND"}]}"#.utf8),
+                                                  kind: .race)
+check(motoRace.map(\.value) == ["40:46.900", "+10.309", nil] && motoRace[0].flag == "🇪🇸" && motoRace[2].status == "DNF"
+      && motoRace[1].points == "20" && motoRace[0].number == "25",
+      "racing: MotoGP's result (time, gap, flag, out)")
+check(SportsRacing.titleCase("QATAR AIRWAYS GRAND PRIX OF QATAR") == "Qatar Airways Grand Prix of Qatar"
+      && SportsRacing.lapTime(81.695) == "1:21.695" && SportsRacing.raceTime(2446.9) == "40:46.900",
+      "racing: names and times")
+
 print("\(passed) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)

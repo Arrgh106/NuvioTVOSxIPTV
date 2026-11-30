@@ -41,6 +41,8 @@ struct SportsGamePage: View {
 
     enum Tab: String, CaseIterable, Identifiable {
         case overview, highlights, stats, leaders, lineups, table, info
+        /// A race weekend (round 18).
+        case race, sprint, qualifying, practice, standings
         var id: String { rawValue }
 
         var title: String {
@@ -52,6 +54,11 @@ struct SportsGamePage: View {
             case .lineups: return L10n.string("livetv_sports_tab_lineups", fallback: "Line-ups")
             case .table: return L10n.string("livetv_sports_tab_table", fallback: "Table")
             case .info: return L10n.string("livetv_sports_tab_info", fallback: "Match Info")
+            case .race: return L10n.string("livetv_sports_tab_race", fallback: "Race")
+            case .sprint: return L10n.string("livetv_sports_tab_sprint", fallback: "Sprint")
+            case .qualifying: return L10n.string("livetv_sports_tab_qualifying", fallback: "Qualifying")
+            case .practice: return L10n.string("livetv_sports_tab_practice", fallback: "Practice")
+            case .standings: return L10n.string("livetv_sports_tab_standings", fallback: "Standings")
             }
         }
     }
@@ -62,6 +69,22 @@ struct SportsGamePage: View {
     /// Scores only Table and Info (as Android's).
     private func tabs(_ event: SportsEvent, _ extras: SportsGameExtras?) -> [Tab] {
         guard let extras else { return [] }
+        // A race weekend (round 18): its sessions by kind, the
+        // championship, the info (results hidden with the scores).
+        if let league = SportsCatalog.league(event.leagueId), league.sport == .racing {
+            var list: [Tab] = []
+            let hidden = settings.hides(event)
+            let all = extras.race?.classes.flatMap(\.sessions) ?? []
+            if !hidden {
+                if all.contains(where: { $0.kind == .race }) { list.append(.race) }
+                if all.contains(where: { $0.kind == .sprint }) { list.append(.sprint) }
+                if all.contains(where: { $0.kind == .qualifying }) { list.append(.qualifying) }
+                if all.contains(where: { $0.kind == .practice }) { list.append(.practice) }
+                if league.hasRaceTable { list.append(.standings) }
+            }
+            list.append(.info)
+            return list
+        }
         let spoilerFree = event.state == .pre || settings.hides(event)
         var list: [Tab] = []
         let odds = settings.showsOdds && !(event.odds ?? extras.odds ?? SportsOdds()).isEmpty
@@ -383,6 +406,36 @@ struct SportsGamePage: View {
         case .lineups: SportsLineupView(lineups: extras.lineups, event: event, league: league, height: height)
         case .table: table(event, league: league, extras: extras)
         case .info: info(event, extras: extras)
+        case .race: raceTab(extras, kinds: [.race])
+        case .sprint: raceTab(extras, kinds: [.sprint])
+        case .qualifying: raceTab(extras, kinds: [.qualifying])
+        case .practice: raceTab(extras, kinds: [.practice])
+        case .standings: raceStandings(league)
+        }
+    }
+
+    // MARK: A race weekend (round 18)
+
+    @ViewBuilder
+    private func raceTab(_ extras: SportsGameExtras, kinds: [SportsRaceSession.Kind]) -> some View {
+        if let weekend = extras.race {
+            SportsRaceView(weekend: weekend, kinds: kinds)
+                .id(kinds.map(\.rawValue).joined())
+        }
+    }
+
+    /// The championship (Formula 1: drivers and constructors; MotoGP: the
+    /// three classes), as on Tables.
+    @ViewBuilder
+    private func raceStandings(_ league: League) -> some View {
+        if let standings = store.standings[league.id] {
+            SportsStandingsTable(standings: standings, league: league)
+                .frame(maxWidth: 1300)
+                .focusSection()
+        } else {
+            ProgressView()
+                .frame(maxWidth: .infinity)
+                .task(id: league.id) { await store.loadStandings(league) }
         }
     }
 
@@ -787,12 +840,15 @@ struct SportsGamePage: View {
         }
         .padding(.horizontal, 28)
         .padding(.vertical, 12)
-        .frame(width: extras.meetings.isEmpty ? 1100 : 860)
+        .frame(width: extras.meetings.isEmpty && league?.sport != .racing ? 1100 : 860)
         .modifier(LiveTVGlass(shape: RoundedRectangle(cornerRadius: 28, style: .continuous)))
         // Beside it the earlier meetings (the Form tab's before; the form
         // itself is under the teams in the head).
+        // A race: the track's map beside it (round 18).
+        let map = league?.sport == .racing ? SportsVenueStore.shared.image(event.venueQuery).flatMap { SportsVenues.isMap($0) ? $0 : nil } : nil
         return HStack(alignment: .top, spacing: 36) {
             panel
+            if let map { SportsCircuitCard(map: map, name: event.venue) }
             if !extras.meetings.isEmpty { meetings(event, extras: extras) }
         }
     }

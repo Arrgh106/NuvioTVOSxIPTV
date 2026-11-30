@@ -14735,6 +14735,25 @@ private struct LicensesAttributionsSheet: View {
             body: "Scores, schedules, tables and game details on the Sports page, from ESPN's public site API. Not endorsed by ESPN; logos belong to their clubs and leagues.",
             license: "ESPN Terms of Use"
         ),
+        // Fork (Live TV round 18): motorsport.
+        LicenseEntry(
+            id: "openf1",
+            title: "OpenF1",
+            body: "Formula 1 sessions and results (practice, qualifying, sprint, race) with teams and their colours, from api.openf1.org. Not affiliated with Formula 1.",
+            license: "OpenF1 (free, open data; Formula 1 data belongs to Formula One Management)"
+        ),
+        LicenseEntry(
+            id: "jolpica",
+            title: "Jolpica F1",
+            body: "Formula 1's drivers' and constructors' championships, from api.jolpi.ca (the successor of the Ergast API).",
+            license: "Jolpica (free, community data)"
+        ),
+        LicenseEntry(
+            id: "motogp",
+            title: "MotoGP results",
+            body: "MotoGP, Moto2 and Moto3: race weekends, sessions, results and championships, from the results API motogp.com uses. Not endorsed by Dorna; the data belongs to Dorna Sports.",
+            license: "Dorna Sports / MotoGP terms of use"
+        ),
         LicenseEntry(
             id: "openligadb",
             title: "OpenLigaDB",
