@@ -140,8 +140,11 @@ final class AuthManager: ObservableObject {
         }
         currentSession = session
         authState = .fullAccount(userId: session.userId, email: session.email ?? "")
-        if session.isExpired {
-            Task { _ = await self.refreshSessionForSync() }
+        // Report this launch's session for the backend device list; a token
+        // refresh keeps the same session id, so launch + sign-in is enough.
+        Task { [weak self] in
+            guard let self, let valid = await self.validSessionForSync() else { return }
+            self.registerDevice(valid)
         }
     }
 
@@ -396,6 +399,7 @@ final class AuthManager: ObservableObject {
             let session = try await op(service)
             guard isCurrent(operation) else { return }
             apply(session: session)
+            registerDevice(session)
         } catch {
             guard isCurrent(operation) else { return }
             errorMessage = friendly(error)
@@ -580,6 +584,7 @@ final class AuthManager: ObservableObject {
             let session = try await service.exchangeTvLoginSession(accessToken: anon, code: code, deviceNonce: nonce)
             guard isCurrent(operation), isCurrent(qrOperation) else { return }
             apply(session: session)
+            registerDevice(session)
             qrStatusMessage = "Signed in successfully"
             clearQrState()
         } catch {
@@ -673,6 +678,20 @@ final class AuthManager: ObservableObject {
 
     private func friendly(_ error: Error) -> String {
         (error as? AuthError)?.message ?? error.localizedDescription
+    }
+
+    /// Fire-and-forget: a backend that rejects the registration must never
+    /// affect the sign-in.
+    private func registerDevice(_ session: AuthSession) {
+        let configuration = AuthConfig.currentConfiguration
+        let parameters = DeviceSessionRegistration.currentParameters()
+        Task {
+            await DeviceSessionRegistration.register(
+                session: session,
+                configuration: configuration,
+                parameters: parameters
+            )
+        }
     }
 
     private static var deviceName: String {
